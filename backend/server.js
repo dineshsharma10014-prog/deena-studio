@@ -224,8 +224,9 @@ async function creditVerifiedPayment({uid,orderId,paymentId,planId,amountPaise,s
   const walletRef=userRef.collection('wallets').doc(plan.points?'video':'design');
   const ledgerRef=userRef.collection('walletLedger').doc(paymentId);
   await db.runTransaction(async tx=>{
-    const [paymentSnap,orderSnap,walletSnap]=await Promise.all([tx.get(paymentRef),tx.get(userRef.collection('paymentOrders').doc(orderId)),tx.get(walletRef)]);
-    if(paymentSnap.exists||ledgerRef.id===paymentId&& (await tx.get(ledgerRef)).exists)return;
+    const orderRef=userRef.collection('paymentOrders').doc(orderId);
+    const [paymentSnap,orderSnap,walletSnap,ledgerSnap]=await Promise.all([tx.get(paymentRef),tx.get(orderRef),tx.get(walletRef),tx.get(ledgerRef)]);
+    if(paymentSnap.exists||ledgerSnap.exists)return;
     if(!orderSnap.exists)throw new Error('Payment order does not belong to this account.');
     const order=orderSnap.data();
     if(order.planId!==planId||order.amountPaise!==amountPaise||order.status==='paid')throw new Error('Payment order details do not match.');
@@ -234,7 +235,7 @@ async function creditVerifiedPayment({uid,orderId,paymentId,planId,amountPaise,s
     tx.set(walletRef,{[field]:Math.max(0,Number(current[field])||0)+(plan.points||plan.credits),updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
     tx.set(paymentRef,{orderId,paymentId,planId,amountPaise,status:'paid',source,createdAt:admin.firestore.FieldValue.serverTimestamp()});
     tx.set(ledgerRef,{type:'purchase',wallet:plan.points?'video':'design',amount:plan.points||plan.credits,orderId,paymentId,createdAt:admin.firestore.FieldValue.serverTimestamp()});
-    tx.update(userRef.collection('paymentOrders').doc(orderId),{status:'paid',paymentId,paidAt:admin.firestore.FieldValue.serverTimestamp()});
+    tx.update(orderRef,{status:'paid',paymentId,paidAt:admin.firestore.FieldValue.serverTimestamp()});
     tx.set(userRef.collection('subscriptions').doc(paymentId),{planId,planName:plan.label,status:'active',wallet:plan.points?'video':'design',credits:plan.credits||null,points:plan.points||null,createdAt:admin.firestore.FieldValue.serverTimestamp()});
   });
 }
@@ -249,7 +250,7 @@ app.post('/api/payments/order',requireUser,userApiLimiter,async(req,res)=>{
     const response=await fetch('https://api.razorpay.com/v1/orders',{method:'POST',headers:{Authorization:'Basic '+auth,'Content-Type':'application/json'},body:JSON.stringify({amount:plan.amount,currency:'INR',receipt,notes:{uid:req.user.uid,planId}})});
     const order=await response.json();
     if(!response.ok||!order.id)return res.status(502).json({error:'Razorpay order could not be created.'});
-    await db.collection('users').doc(req.user.uid).collection('paymentOrders').doc(order.id).set({planId,amountPaise:plan.amount,currency:'INR',status:'created',createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    await db.collection('users').doc(req.user.uid).collection('paymentOrders').doc(order.id).set({gatewayOrderId:order.id,planId,amountPaise:plan.amount,currency:'INR',status:'created',createdAt:admin.firestore.FieldValue.serverTimestamp()});
     res.status(201).json({orderId:order.id,amount:plan.amount,currency:'INR',keyId:process.env.RAZORPAY_KEY_ID,planName:plan.label});
   }catch(error){console.error('Create payment order failed:',error.message);res.status(500).json({error:'Payment order could not be created.'});}
 });
@@ -279,7 +280,7 @@ app.post('/api/payments/webhook',async(req,res)=>{
     if(!safeEqualHex(expected,signature))return res.status(400).json({error:'Invalid webhook signature.'});
     const event=req.body?.event,p=req.body?.payload?.payment?.entity;
     if(event!=='payment.captured'||!p?.id||!p?.order_id)return res.json({received:true,ignored:true});
-    const users=await db.collectionGroup('paymentOrders').where(admin.firestore.FieldPath.documentId(),'==',p.order_id).limit(1).get();
+    const users=await db.collectionGroup('paymentOrders').where('gatewayOrderId','==',p.order_id).limit(1).get();
     if(users.empty)return res.status(404).json({error:'Payment order not found.'});
     const orderDoc=users.docs[0],uid=orderDoc.ref.parent.parent.id,order=orderDoc.data();
     if(p.amount!==order.amountPaise||p.currency!=='INR')return res.status(409).json({error:'Captured payment amount does not match the order.'});
@@ -318,11 +319,10 @@ app.post('/api/design/consume',requireUser,userApiLimiter,async(req,res)=>{
 app.get('/api/wallet', requireUser, userApiLimiter, async (req,res) => {
   if(!db)return res.status(503).json({error:'Wallet database is not configured.'});
   try{
-    const ref=db.collection('users').doc(req.user.uid).collection('wallet').doc('balance');
+    const ref=db.collection('users').doc(req.user.uid).collection('wallets').doc('video');
     const snap=await ref.get();
     const balance=Math.max(0,Number(snap.data()?.points)||0);
-    const ledger=await db.collection('users').doc(req.user.uid).collection('wallet').orderBy('createdAt','desc').limit(50).get();
-    res.json({points:balance,history:ledger.docs.filter(d=>d.id!=='balance').map(d=>({id:d.id,...d.data(),createdAt:d.data().createdAt?.toDate?.()?.toISOString?.()||null}))});
+    res.json({points:balance,history:[]});
   }catch(error){firestoreError(res,error,'Read points wallet');}
 });
 app.post('/api/video/quote', requireUser, userApiLimiter, async (req,res) => {
@@ -330,7 +330,7 @@ app.post('/api/video/quote', requireUser, userApiLimiter, async (req,res) => {
   try{
     const requestedSeconds=Math.floor(Number(req.body?.requestedSeconds));
     if(!Number.isFinite(requestedSeconds)||requestedSeconds<1||requestedSeconds>600)return res.status(400).json({error:'वीडियो अवधि 1 से 600 सेकंड के बीच रखें।'});
-    const snap=await db.collection('users').doc(req.user.uid).collection('wallet').doc('balance').get();
+    const snap=await db.collection('users').doc(req.user.uid).collection('wallets').doc('video').get();
     const points=Math.max(0,Number(snap.data()?.points)||0);
     const allowedSeconds=Math.min(requestedSeconds,points);
     res.json({balance:points,requestedSeconds,allowedSeconds,pointsRequired:allowedSeconds,pointsRemaining:points-allowedSeconds,canGenerate:allowedSeconds>0,limitedByBalance:allowedSeconds<requestedSeconds,rate:'1 point = 1 second'});
