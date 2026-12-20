@@ -92,8 +92,32 @@ $("enhanceVideoPrompt").onclick=async()=>{
  finally{button.disabled=false;}
 };
 let activeVideoId="";
-$("videoBtn").onclick=async()=>{const prompt=$("videoPrompt").value.trim();if(prompt.length<8){msg("videoMessage","कम से कम 8 अक्षरों का सीन लिखें।");return}$("videoBtn").disabled=true;msg("videoMessage","वीडियो अनुरोध भेजा जा रहा है…");$("videoPlayer").classList.add("hidden");try{const job=await api("/api/video/generate",{prompt,duration:Number($("videoDuration").value),orientation:$("videoOrientation").value});activeVideoId=job.id;msg("videoMessage","टास्क बन गया। वीडियो तैयार होने तक स्थिति जाँची जाएगी…");await pollVideo(activeVideoId)}catch(e){msg("videoMessage",friendlyError(e))}finally{$("videoBtn").disabled=false}};
-async function pollVideo(id){for(let i=0;i<90;i++){await new Promise(r=>setTimeout(r,5000));const t=await token();const r=await fetch("/api/video/status/"+encodeURIComponent(id),{headers:{Authorization:"Bearer "+t}});const d=await r.json();if(!r.ok)throw Error(d.error||"Status check failed");if(d.status==="completed"&&d.outputs?.length){const videoUrl=typeof d.outputs[0]==="string"?d.outputs[0]:d.outputs[0].url;$("videoPlayer").src=videoUrl;$("videoPlayer").classList.remove("hidden");$("videoDownload").href=videoUrl;$("videoDownload").classList.remove("hidden");$("saveVideoBtn").classList.remove("hidden");msg("videoMessage","वीडियो तैयार है। डाउनलोड करें या प्रोजेक्ट में सेव करें।");return}if(["failed","cancelled","timeout","deleted"].includes(d.status))throw Error(d.error||"वीडियो जनरेशन असफल हुई।");msg("videoMessage","वीडियो प्रोसेस हो रहा है… ("+d.status+")")}msg("videoMessage","अभी भी प्रोसेस हो रहा है। बाद में फिर status जाँचें।")}
+async function pollLongVideo(id){
+ for(let i=0;i<360;i++){
+  const d=await api("/api/video/jobs/"+encodeURIComponent(id),undefined,"GET");
+  msg("videoMessage","स्थिति: "+d.status+" · सीन तैयार: "+d.completedScenes+"/"+(d.sceneCount||"…"));
+  if(d.status==="completed"&&d.videoUrl){
+   $("videoPlayer").src=d.videoUrl;$("videoPlayer").classList.remove("hidden");$("videoDownload").href=d.videoUrl;$("videoDownload").classList.remove("hidden");$("saveVideoBtn").classList.add("hidden");
+   msg("videoMessage","पूरी वीडियो तैयार है। सभी सीन अपने-आप जुड़ गए हैं। एक MP4 डाउनलोड करें।");await loadWallet();await loadProjects();return;
+  }
+  if(["failed","refund_pending"].includes(d.status)){await loadWallet();throw Error(d.error||"वीडियो तैयार नहीं हो सकी। पॉइंट रिफंड की स्थिति वॉलेट में देखें।");}
+  await new Promise(resolve=>setTimeout(resolve,10000));
+ }
+ msg("videoMessage","वीडियो अभी सर्वर पर प्रोसेस हो रही है। यह पेज खुला रखें और बाद में प्रोजेक्ट में स्थिति देखें।");
+}
+$("videoBtn").onclick=async()=>{
+ const script=$("videoPrompt").value.trim(),durationSeconds=Number($("requestedVideoSeconds").value);
+ if(script.length<30){msg("videoMessage","पूरी स्क्रिप्ट लिखें (कम से कम 30 अक्षर)।");return;}
+ if(!Number.isInteger(durationSeconds)||durationSeconds<5||durationSeconds>600){msg("videoMessage","वीडियो अवधि 5 से 600 सेकंड के बीच रखें।");return;}
+ const button=$("videoBtn");button.disabled=true;$("videoPlayer").classList.add("hidden");$("videoDownload").classList.add("hidden");
+ try{
+  msg("videoMessage","वॉलेट जाँचा जा रहा है और वीडियो जॉब बनाई जा रही है…");
+  const job=await api("/api/video/jobs",{script,durationSeconds,orientation:$("videoOrientation").value,style:"cinematic"});
+  activeVideoId=job.id;msg("videoMessage","जॉब शुरू हो गई। सीन अपने-आप बनेंगे और अंत में एक MP4 तैयार होगा।");
+  await pollLongVideo(activeVideoId);
+ }catch(error){msg("videoMessage",friendlyError(error));await loadWallet();}
+ finally{button.disabled=false;}
+};
 
 // Razorpay Checkout. The backend fixes all plan amounts and credits.
 let razorpayLoader=null;
