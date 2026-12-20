@@ -1,10 +1,8 @@
-// Deena Studio Firebase Web SDK configuration.
-// Web config values are identifiers, not server credentials.
-// Restrict this API key in Google Cloud and enable Firebase App Check before production.
+// Deena Studio Firebase SDK configuration.
+// Firebase Storage is not initialized because the app is using device downloads instead.
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { getStorage } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js";
 
 export const firebaseConfig = Object.freeze({
   apiKey: "AIzaSyDpyZ2JiVMvV5xzy59YGm3BMAEwGJuk69s",
@@ -19,4 +17,3 @@ export const firebaseConfig = Object.freeze({
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(firebaseApp);
 export const db = getFirestore(firebaseApp);
-export const storage = getStorage(firebaseApp);
