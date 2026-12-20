@@ -12,8 +12,29 @@ googleRedirectReady.catch(error=>msg("authMessage",friendlyError(error)));
 observeAuth(async current=>{user=current;if(user)await loadVoiceOptions();$("authPanel").classList.toggle("hidden",!!user);$("workspace").classList.toggle("hidden",!user);$("logoutBtn").classList.toggle("hidden",!user);$("authState").textContent=user?(user.displayName||user.email):"Sign in required";if(user){await loadProjects();await loadUsage();await loadAdminDashboard();await loadWallet()}});
 async function token(){if(!user)throw Error("पहले login करें");return user.getIdToken()}
 async function loadWallet(){
- try{const data=await api("/api/wallets",undefined,"GET");const points=Number(data.videoPoints||0);$("walletPoints").textContent=points.toLocaleString("en-IN")+" पॉइंट";$("videoCapacity").textContent="अधिकतम "+Math.floor(points)+" सेकंड";if($("designWalletMessage"))$("designWalletMessage").textContent="आपके बचे हुए Shopkeeper डिजाइन क्रेडिट: "+Number(data.designCredits||0);return points;}
- catch(e){$("walletPoints").textContent="उपलब्ध नहीं";msg("walletMessage",friendlyError(e));if($("designWalletMessage"))$("designWalletMessage").textContent=friendlyError(e);return 0;}
+ try{
+  const data=await api("/api/wallets",undefined,"GET");
+  const points=Number(data.videoPoints||0);
+  $("walletPoints").textContent=points.toLocaleString("en-IN")+" पॉइंट";
+  $("videoCapacity").textContent="अधिकतम "+Math.floor(points)+" सेकंड";
+  if($("designWalletMessage"))$("designWalletMessage").textContent="आपके बचे हुए Shopkeeper डिजाइन क्रेडिट: "+Number(data.designCredits||0);
+  if($("subscriptionStatus")){
+   try{
+    const sub=await api("/api/subscription/me",undefined,"GET");
+    const active=sub.activeSubscription;
+    $("subscriptionStatus").textContent=active
+     ? "सक्रिय प्लान: "+active.planName+" · समाप्ति: "+(active.endsAt?new Date(active.endsAt).toLocaleDateString("en-IN"):"तय नहीं")+" · स्रोत: "+(active.source==="admin_manual"?"Admin द्वारा दिया गया":"रिकॉर्ड में दर्ज")
+     : "अभी आपके खाते में कोई सक्रिय subscription नहीं है।";
+   }catch(subscriptionError){$("subscriptionStatus").textContent="Subscription स्थिति उपलब्ध नहीं: "+friendlyError(subscriptionError);}
+  }
+  return points;
+ }catch(e){
+  $("walletPoints").textContent="उपलब्ध नहीं";
+  msg("walletMessage",friendlyError(e));
+  if($("designWalletMessage"))$("designWalletMessage").textContent=friendlyError(e);
+  if($("subscriptionStatus"))$("subscriptionStatus").textContent="Subscription स्थिति लोड नहीं हो सकी।";
+  return 0;
+ }
 }
 $("checkVideoPoints").onclick=async()=>{
  const requestedSeconds=Number($("requestedVideoSeconds").value);
