@@ -7,6 +7,10 @@ import OpenAI from 'openai';
 import admin from 'firebase-admin';
 import textToSpeech from '@google-cloud/text-to-speech';
 import path from 'node:path';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import ffmpegPath from 'ffmpeg-static';
 import { randomUUID } from 'node:crypto';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -309,7 +313,7 @@ app.post('/api/design/consume',requireUser,userApiLimiter,async(req,res)=>{
       if(ledgerSnap.exists)return;
       const credits=Math.max(0,Number(walletSnap.data()?.credits)||0);
       if(credits<1)throw new Error('NOT_ENOUGH_DESIGN_CREDITS');
-      tx.update(ref,{credits:credits-1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+      tx.set(ref,{credits:credits-1,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
       tx.create(ledger,{type:'usage',wallet:'design',kind,amount:-1,createdAt:admin.firestore.FieldValue.serverTimestamp()});
     });
     res.json({ok:true});
@@ -384,6 +388,126 @@ app.get('/api/video/status/:id', requireUser, userApiLimiter, requireWaveSpeed, 
     res.json({id:data.id,status:data.status,outputs:data.outputs||[],error:data.error||null});
   } catch(e){res.status(502).json({error:'Video status check failed.'});}
 });
+
+const activeVideoWorkers=new Set();
+function providerClipPrompt(scene,style,orientation){
+ return scene.prompt+' Visual style: '+style+'. '+(orientation==='landscape'?'16:9 landscape':'9:16 portrait')+'. Cinematic realistic video, natural motion, coherent lighting, no subtitles, no logos, no watermark.';
+}
+async function waitForWaveSpeed(id,jobRef,sceneIndex){
+ for(let attempt=0;attempt<120;attempt++){
+  const response=await fetch('https://api.wavespeed.ai/api/v3/predictions/'+encodeURIComponent(id)+'/result',{headers:{Authorization:'Bearer '+process.env.WAVESPEED_API_KEY}});
+  const payload=await response.json();if(!response.ok)throw new Error(payload.message||'Video provider status request failed.');
+  const data=payload.data||payload;
+  await jobRef.update({currentScene:sceneIndex+1,providerStatus:data.status||'processing',updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  if(['completed','succeeded','success'].includes(String(data.status).toLowerCase())){
+   const url=Array.isArray(data.outputs)?(typeof data.outputs[0]==='string'?data.outputs[0]:data.outputs[0]?.url):data.output?.url;
+   if(!url)throw new Error('Video provider completed without a downloadable video.');
+   return url;
+  }
+  if(['failed','error','cancelled'].includes(String(data.status).toLowerCase()))throw new Error(data.error||'A video scene failed at the provider.');
+  await new Promise(resolve=>setTimeout(resolve,5000));
+ }
+ throw new Error('Video scene timed out while waiting for provider.');
+}
+async function submitClip(prompt,duration,orientation){
+ const response=await fetch('https://api.wavespeed.ai/api/v3/wavespeed-ai/wan-2.2/t2v-720p-ultra-fast',{method:'POST',headers:{Authorization:'Bearer '+process.env.WAVESPEED_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({prompt,size:orientation==='landscape'?'1280*720':'720*1280',duration})});
+ const payload=await response.json();if(!response.ok)throw new Error(payload.message||'WaveSpeed could not start a scene.');
+ const data=payload.data||payload;if(!data.id)throw new Error('WaveSpeed did not return a scene task ID.');
+ return data.id;
+}
+async function runLongVideoJob(uid,jobId){
+ if(activeVideoWorkers.has(jobId))return;
+ activeVideoWorkers.add(jobId);
+ const userRef=db.collection('users').doc(uid),jobRef=userRef.collection('videoJobs').doc(jobId);
+ let tempDir='';
+ try{
+  const snap=await jobRef.get();if(!snap.exists)return;
+  const job=snap.data();if(['completed','failed'].includes(job.status))return;
+  await jobRef.update({status:'processing',startedAt:admin.firestore.FieldValue.serverTimestamp()});
+  tempDir=await fs.mkdtemp(path.join(os.tmpdir(),'deena-video-'));
+  const sceneResponse=await openai.chat.completions.create({model:process.env.OPENAI_MODEL||'gpt-4o-mini',temperature:0.35,response_format:{type:'json_object'},messages:[
+   {role:'system',content:'Convert the complete user script into an ordered JSON scene plan. Return {"scenes":[{"n":1,"narration":"...","prompt":"A self-contained visual prompt for this scene"}]}. Cover all important story beats in order, preserve character and location continuity, and do not add plot facts.'},
+   {role:'user',content:'Requested final duration: '+job.targetSeconds+' seconds. Script:\n'+job.script}
+  ]});
+  let parsed;try{parsed=JSON.parse(sceneResponse.choices?.[0]?.message?.content||'{}')}catch{throw new Error('AI scene plan was not valid JSON.')}
+  const scenes=(parsed.scenes||[]).filter(x=>typeof x.prompt==='string'&&x.prompt.trim()).slice(0,75);
+  if(!scenes.length)throw new Error('No usable scenes were created from the script.');
+  const clipCount=Math.floor(job.targetSeconds/5);
+  if(clipCount<1)throw new Error('Minimum video duration with the current provider is 5 seconds.');
+  const selected=Array.from({length:clipCount},(_,i)=>scenes[Math.min(scenes.length-1,Math.floor(i*scenes.length/clipCount))]);
+  await jobRef.update({sceneCount:selected.length,completedScenes:0,scenePlan:selected.map((s,i)=>({n:i+1,narration:s.narration||'',prompt:s.prompt})),updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  const clipPaths=[];
+  for(let i=0;i<selected.length;i++){
+   const providerId=await submitClip(providerClipPrompt(selected[i],job.style,job.orientation),5,job.orientation);
+   const url=await waitForWaveSpeed(providerId,jobRef,i);
+   const response=await fetch(url);if(!response.ok)throw new Error('Could not download generated scene '+(i+1)+'.');
+   const bytes=Buffer.from(await response.arrayBuffer());if(bytes.length<1024)throw new Error('Generated scene '+(i+1)+' was empty or incomplete.');
+   const clipPath=path.join(tempDir,'scene-'+String(i+1).padStart(3,'0')+'.mp4');
+   await fs.writeFile(clipPath,bytes);clipPaths.push(clipPath);
+   await jobRef.update({completedScenes:i+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  }
+  const listPath=path.join(tempDir,'concat.txt');
+  await fs.writeFile(listPath,clipPaths.map(p=>"file '"+p.replace(/'/g,"'\\''")+"'").join('\n'));
+  const outputPath=path.join(tempDir,'final.mp4');
+  await new Promise((resolve,reject)=>{
+   const proc=spawn(ffmpegPath,['-y','-f','concat','-safe','0','-i',listPath,'-c','copy','-movflags','+faststart',outputPath],{stdio:['ignore','ignore','pipe']});
+   let err='';proc.stderr.on('data',d=>{err+=d.toString()});proc.on('error',reject);proc.on('close',code=>code===0?resolve():reject(new Error('FFmpeg assembly failed: '+err.slice(-1000))));
+  });
+  const finalBytes=await fs.readFile(outputPath);if(!finalBytes.length)throw new Error('Final MP4 file is empty.');
+  const bucket=admin.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET),objectPath='users/'+uid+'/videos/'+jobId+'.mp4',file=bucket.file(objectPath),token=randomUUID();
+  await file.save(finalBytes,{metadata:{contentType:'video/mp4',metadata:{firebaseStorageDownloadTokens:token,ownerUid:uid,jobId}}});
+  const videoUrl='https://firebasestorage.googleapis.com/v0/b/'+bucket.name+'/o/'+encodeURIComponent(objectPath)+'?alt=media&token='+token;
+  const actualSeconds=clipPaths.length*5,walletRef=userRef.collection('wallets').doc('video'),ledgerRef=userRef.collection('walletLedger').doc('video_'+jobId);
+  await db.runTransaction(async tx=>{
+   const [walletSnap,ledgerSnap]=await Promise.all([tx.get(walletRef),tx.get(ledgerRef)]);
+   if(!ledgerSnap.exists){
+    const wallet=walletSnap.data()||{},reserved=Number(job.reservedPoints)||actualSeconds,refund=Math.max(0,reserved-actualSeconds);
+    tx.set(walletRef,{points:Math.max(0,Number(wallet.points)||0)+refund,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+    tx.create(ledgerRef,{type:'usage',wallet:'video',amount:-actualSeconds,refund,jobId,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+   }
+  });
+  const project=await userRef.collection('projects').add({name:'AI Video '+new Date().toLocaleDateString('en-IN'),type:'video',prompt:job.script,script:job.script,videoUrl,status:'completed',createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+  await jobRef.update({status:'completed',videoUrl,projectId:project.id,actualSeconds,completedAt:admin.firestore.FieldValue.serverTimestamp()});
+  await recordUsage(uid,{feature:'video',model:'wavespeed-ai/wan-2.2/t2v-720p-ultra-fast',units:actualSeconds,estimatedCostUsd:estimatedRates.videoPerClip*clipPaths.length,status:'success',metadata:{jobId}});
+ }catch(error){
+  console.error('Long video job failed:',jobId,error.message);
+  try{
+   const snap=await jobRef.get(),job=snap.data()||{},walletRef=userRef.collection('wallets').doc('video'),refundRef=userRef.collection('walletLedger').doc('video_refund_'+jobId);
+   await db.runTransaction(async tx=>{
+    const [wallet,refund]=await Promise.all([tx.get(walletRef),tx.get(refundRef)]);
+    if(!refund.exists){tx.set(walletRef,{points:Math.max(0,Number(wallet.data()?.points)||0)+(Number(job.reservedPoints)||0),updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});tx.create(refundRef,{type:'refund',wallet:'video',amount:Number(job.reservedPoints)||0,jobId,createdAt:admin.firestore.FieldValue.serverTimestamp()});}
+   });
+   await jobRef.update({status:'failed',error:error.message.slice(0,500),failedAt:admin.firestore.FieldValue.serverTimestamp()});
+  }catch(refundError){console.error('Video wallet refund failed:',refundError.message);await jobRef.set({status:'refund_pending',error:error.message.slice(0,500)},{merge:true});}
+ }finally{if(tempDir)await fs.rm(tempDir,{recursive:true,force:true}).catch(()=>{});activeVideoWorkers.delete(jobId);}
+}
+app.post('/api/video/jobs',requireUser,userApiLimiter,expensiveUserLimiter,requireWaveSpeed,requireOpenAI,async(req,res)=>{
+ try{
+  if(!db||!process.env.FIREBASE_STORAGE_BUCKET||!ffmpegPath)return res.status(503).json({error:'Long-video processing requires Firebase Storage and FFmpeg to be configured.'});
+  const script=String(req.body?.script||'').trim(),requested=Math.floor(Number(req.body?.durationSeconds)),orientation=req.body?.orientation==='landscape'?'landscape':'portrait',style=String(req.body?.style||'cinematic').slice(0,80);
+  if(script.length<30||script.length>30000)return res.status(400).json({error:'पूरी स्क्रिप्ट 30 से 30,000 अक्षरों के बीच होनी चाहिए।'});
+  if(!Number.isInteger(requested)||requested<5||requested>600)return res.status(400).json({error:'वीडियो अवधि 5 से 600 सेकंड के बीच रखें।'});
+  const actual=Math.floor(requested/5)*5,userRef=db.collection('users').doc(req.user.uid),walletRef=userRef.collection('wallets').doc('video'),jobRef=userRef.collection('videoJobs').doc();
+  if(actual<5)return res.status(400).json({error:'कम से कम 5 सेकंड चुनें।'});
+  await db.runTransaction(async tx=>{
+   const wallet=await tx.get(walletRef),points=Math.max(0,Number(wallet.data()?.points)||0);
+   if(points<actual)throw new Error('NOT_ENOUGH_VIDEO_POINTS');
+   tx.set(walletRef,{points:points-actual,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+   tx.create(userRef.collection('walletLedger').doc('video_reserve_'+jobRef.id),{type:'reservation',wallet:'video',amount:-actual,jobId:jobRef.id,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+   tx.create(jobRef,{script,targetSeconds:actual,requestedSeconds:requested,reservedPoints:actual,orientation,style,status:'queued',completedScenes:0,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+  });
+  res.status(202).json({id:jobRef.id,status:'queued',reservedSeconds:actual,message:'आपकी स्क्रिप्ट कतार में लग गई है। सभी सीन अपने-आप बनेंगे और एक MP4 में जुड़ेंगे।'});
+  setImmediate(()=>runLongVideoJob(req.user.uid,jobRef.id));
+ }catch(error){if(error.message==='NOT_ENOUGH_VIDEO_POINTS')return res.status(402).json({error:'आपके पास पर्याप्त Video Points नहीं हैं। पहले वीडियो पॉइंट खरीदें।'});console.error('Create long video job failed:',error.message);res.status(500).json({error:'Video job could not be started.'});}
+});
+app.get('/api/video/jobs/:id',requireUser,userApiLimiter,async(req,res)=>{
+ try{
+  const ref=db.collection('users').doc(req.user.uid).collection('videoJobs').doc(String(req.params.id||'')),snap=await ref.get();
+  if(!snap.exists)return res.status(404).json({error:'Video job not found.'});
+  const d=snap.data();res.json({id:snap.id,status:d.status,sceneCount:d.sceneCount||0,completedScenes:d.completedScenes||0,targetSeconds:d.targetSeconds,actualSeconds:d.actualSeconds||0,videoUrl:d.videoUrl||'',error:d.error||null});
+ }catch(error){firestoreError(res,error,'Read video job');}
+});
+
 app.get('/api/admin/dashboard', requireUser, userApiLimiter, requireAdmin, async (req,res) => {
   if(!db)return res.status(503).json({error:'Firebase database is not configured.'});
   try {
