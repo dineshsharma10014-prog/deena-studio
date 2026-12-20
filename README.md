@@ -1,17 +1,29 @@
 # Deena Studio — AI Video Creator
 
-Deena Studio is a bilingual Hindi/English AI-assisted video creation workspace.
+Razorpay is intentionally excluded at this stage.
 
-## Project layout
-- `index.html` — main creator app
-- `landing.html` — public landing page
-- `showcase.html` — product showcase
-- `ai-center.html` — AI support and provider workflows
-- `backend/` — Node.js API service
-- `functions/` — Firebase functions
-- `play-store-assets/` — store artwork
+## Repository foundation added
+- Node 20+ Express backend with health endpoint and security middleware.
+- Firebase ID-token verification and per-user Firestore project storage.
+- OpenAI script-generation endpoint.
+- Google Cloud Text-to-Speech MP3 synthesis endpoint.
+- Firestore and Storage security rules.
+- Environment-variable template; no secrets committed.
 
-## Deployment
-The frontend is designed for Netlify. The Node.js backend must be deployed separately (for example, on Render). Configure secrets only in the hosting provider's environment settings; never commit real API keys or service-account credentials.
+## Run backend locally
+1. Copy `.env.example` to `.env` and configure secrets locally.
+2. Run `npm install`.
+3. Run `npm start`.
+4. Check `/health`.
 
-See the Hindi setup guides included in this repository before deploying. External services such as Firebase, WaveSpeed, Google Cloud Text-to-Speech, OpenAI, and Razorpay require their own accounts, credentials, configuration, and testing. Payment and AI generation features must be verified before accepting customers.
+## Provider setup still required
+- Firebase Web App, Authentication, Firestore and Storage.
+- Firebase Admin service-account JSON in secure hosting secret `FIREBASE_SERVICE_ACCOUNT_JSON`.
+- `OPENAI_API_KEY`.
+- Google Cloud Text-to-Speech credentials.
+- Exact frontend origin in `APP_ORIGIN`.
+
+## Honest feature status
+This commit establishes backend foundations, not a fully deployed production app. Text-to-video and image-to-video need a selected provider's official API schema, account access, credentials and callback configuration. 2D/3D scene authoring can be implemented in the frontend, while rendered output also needs a compatible rendering service. Subscription and credit enforcement, admin UI, frontend integration, provider-specific video adapter, security review and end-to-end deployment/testing remain to be completed.
+
+Never commit `.env`, API keys, Firebase service-account JSON, admin tokens, or customer data.
