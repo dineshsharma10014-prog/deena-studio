@@ -124,6 +124,10 @@ async function buyPlan(button,messageId){
 document.querySelectorAll(".video-select").forEach(button=>button.addEventListener("click",()=>buyPlan(button,"videoPlanMessage")));
 document.querySelectorAll(".shop-select").forEach(button=>button.addEventListener("click",()=>buyPlan(button,"shopPlanMessage")));
 
+async function reserveDesignCredit(kind,requestId){await api("/api/design/consume",{kind,requestId});}
+async function refundDesignCredit(requestId){try{await api("/api/design/refund",{requestId});}catch(error){console.error("Design credit refund failed:",error);}}
+function newRequestId(){return (crypto.randomUUID?crypto.randomUUID():("ds"+Date.now()+Math.random().toString(16).slice(2)));}
+
 /* Ready Template Editor: exact text preview and browser PDF export. */
 const templateFields=["templateBrand","templateHeadline","templateBody","templateOffer","templateContact","templateAddress"];
 function updateTemplatePreview(){
@@ -133,11 +137,14 @@ function updateTemplatePreview(){
 }
 templateFields.forEach(id=>$(id).addEventListener("input",updateTemplatePreview));
 $("templateStyle").addEventListener("change",updateTemplatePreview);
-$("templatePrint").onclick=()=>{
+$("templatePrint").onclick=async()=>{
  updateTemplatePreview();
  const preview=$("templatePreview").outerHTML;
- const w=window.open("","_blank","noopener,noreferrer");
+ const w=window.open("","_blank");
  if(!w){msg("shopPlanMessage","PDF विंडो ब्लॉक हो गई। Browser में pop-ups अनुमति दें।");return;}
+ const requestId=newRequestId();
+ try{await reserveDesignCredit("template",requestId);await loadWallet();}
+ catch(error){w.close();msg("shopPlanMessage",friendlyError(error));return;}
  w.document.write("<!doctype html><html lang='hi'><meta charset='utf-8'><title>Deena Studio Pamphlet</title><style>@page{size:A4;margin:14mm}body{font-family:Arial,'Noto Sans Devanagari',sans-serif;margin:0;color:#27324a}.template-preview{box-sizing:border-box;min-height:260mm;padding:22mm 16mm;text-align:center;border:5px solid #5141a5;background:#fff}.template-preview h2{font-size:34px}.template-preview h3{font-size:25px}.template-preview p{white-space:pre-wrap;line-height:1.65;font-size:18px}.template-preview strong{display:block;font-size:27px;margin:22px;color:#9a762d}.template-preview small{display:block;margin-top:24px;font-size:15px}.template-sale{border-color:#b98c35;background:#fffaf0}.template-menu{border-style:double;border-color:#5141a5}@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style><body>"+preview+"</body></html>");
  w.document.close();w.focus();setTimeout(()=>w.print(),400);
 };
@@ -152,11 +159,15 @@ $("posterGenerate").onclick=async()=>{
  const script=$("posterScript").value.trim();
  if(script.length<8){msg("posterMessage","कृपया कम से कम 8 अक्षरों की स्क्रिप्ट लिखें।");return;}
  const button=$("posterGenerate");button.disabled=true;$("posterResult").classList.add("hidden");msg("posterMessage","AI आपकी स्क्रिप्ट पढ़कर पोस्टर डिजाइन कर रहा है। कृपया प्रतीक्षा करें…");
+ let requestId="";
  try{
+  requestId=newRequestId();
+  await reserveDesignCredit("poster",requestId);
   const data=await api("/api/poster/generate",{script,language:$("posterLanguage").value,style:$("posterStyle").value,size:$("posterSize").value});
   const url="data:"+(data.mimeType||"image/png")+";base64,"+data.imageBase64;
   $("posterImage").src=url;$("posterDownload").href=url;$("posterResult").classList.remove("hidden");
-  msg("posterMessage","आपकी स्क्रिप्ट के अनुसार पोस्टर तैयार है। डाउनलोड करने से पहले सभी लिखे हुए विवरण जाँच लें।");
- }catch(e){msg("posterMessage",friendlyError(e))}
+  msg("posterMessage","आपकी स्क्रिप्ट के अनुसार पोस्टर तैयार है। 1 डिजाइन क्रेडिट इस्तेमाल हुआ।");
+  await loadWallet();
+ }catch(e){if(requestId)await refundDesignCredit(requestId);msg("posterMessage",friendlyError(e));}
  finally{button.disabled=false;}
 };
