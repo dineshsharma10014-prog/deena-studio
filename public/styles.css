@@ -121,3 +121,37 @@ input::placeholder,textarea::placeholder{color:#929BAD}
 .poster-result img{background:#fff;border-color:#E5DDF0}
 .poster-download{background:linear-gradient(100deg,#D6AD55,#B98C35);color:#30240B}
 footer{color:#788197}
+
+
+/* Deena Studio visual refresh — Premium White app surface */
+:root{color-scheme:light}
+body{background:#F7F8FC;color:#27324A}
+.top{height:68px;background:rgba(255,255,255,.96);border-bottom:1px solid #E5E8F0;box-shadow:0 4px 18px #27324a0a}
+.brand{font-size:21px;letter-spacing:-.4px;color:#24194f}
+main{max-width:980px;padding-top:24px}
+.hero{position:relative;overflow:hidden;margin:8px 0 18px;padding:30px 26px;border:1px solid #e7e0f8;border-radius:22px;background:radial-gradient(circle at 90% 10%,#e9ddff 0,transparent 34%),linear-gradient(120deg,#fff 0%,#f7f3ff 100%);box-shadow:0 12px 32px #49338b0d}
+.hero h1{max-width:700px;color:#211747;font-size:clamp(30px,6vw,48px)}
+.hero .eyebrow{color:#6248bd}
+.panel{border-radius:20px;padding:22px;background:#fff;border:1px solid #e5e8f0;box-shadow:0 8px 28px #27324a0a}
+.panel h2{color:#211747}
+.primary{background:linear-gradient(110deg,#5141A5,#7959D6);box-shadow:0 5px 14px #5141a52b}
+.primary:hover{filter:brightness(1.04)}
+.secondary,.tabs button,.ghost{background:#f4f1fc;color:#5141A5;border:1px solid #e2dcf5}
+.tabs .active{background:#5141A5;color:#fff}
+input,textarea,select{background:#fbfcff;border:1px solid #dfe3ed;color:#27324A;border-radius:12px}
+input:focus,textarea:focus,select:focus{outline:2px solid #c7b9f4;outline-offset:1px}
+.output{background:#f8f9fd;color:#27324A;border-color:#e5e8f0}
+.pill{background:#f4f0ff;color:#5141A5;border-color:#ded6f6}
+.price-card{border-radius:16px;background:#fff}
+.price-card.popular{border:1.5px solid #D6AD55;background:linear-gradient(145deg,#fffdf7,#fff)}
+.shopkeeper-panel{border-radius:22px;background:linear-gradient(145deg,#fff,#faf7ff);border:1px solid #e1d5f1}
+.shop-plan{border-radius:17px;background:#fff}
+.shop-plan-featured{border:1.5px solid #D6AD55;background:linear-gradient(145deg,#fffdf7,#fff)}
+.shop-select{background:linear-gradient(110deg,#5141A5,#7959D6)}
+.shop-plan-featured .shop-select{background:linear-gradient(110deg,#D6AD55,#B98C35)}
+.poster-maker-box{border-radius:18px;background:linear-gradient(145deg,#f7f2ff,#fff);border-color:#ded2f0}
+.poster-download{background:linear-gradient(110deg,#D6AD55,#B98C35)}
+.feature-panel{background:linear-gradient(145deg,#fff,#f8f6ff);border-color:#e2dcf5}
+.notice{background:#fffaf0;border-color:#ead9ac}
+footer{color:#778197}
+@media(max-width:620px){main{padding:14px 12px 42px}.hero{padding:22px 18px;border-radius:18px}.panel{padding:16px;border-radius:16px}.primary{width:100%}.sectionHead{align-items:flex-start}}
