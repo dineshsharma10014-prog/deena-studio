@@ -9,7 +9,7 @@ $("googleBtn").onclick=async()=>{$("googleBtn").disabled=true;msg("authMessage",
 $("resetPasswordBtn").onclick=async()=>{$("resetPasswordBtn").disabled=true;try{await resetPassword($("email").value);msg("authMessage","यदि इस ईमेल से अकाउंट मौजूद है, तो पासवर्ड रीसेट लिंक भेज दिया जाएगा। Inbox और Spam दोनों जाँचें।")}catch(e){msg("authMessage",friendlyError(e))}finally{$("resetPasswordBtn").disabled=false}};
 $("logoutBtn").onclick=()=>logout();
 googleRedirectReady.catch(error=>msg("authMessage",friendlyError(error)));
-observeAuth(async current=>{user=current;if(user)await loadVoiceOptions();$("authPanel").classList.toggle("hidden",!!user);$("workspace").classList.toggle("hidden",!user);$("logoutBtn").classList.toggle("hidden",!user);$("authState").textContent=user?(user.displayName||user.email):"Sign in required";if(user){await loadProjects();await loadUsage()}});
+observeAuth(async current=>{user=current;if(user)await loadVoiceOptions();$("authPanel").classList.toggle("hidden",!!user);$("workspace").classList.toggle("hidden",!user);$("logoutBtn").classList.toggle("hidden",!user);$("authState").textContent=user?(user.displayName||user.email):"Sign in required";if(user){await loadProjects();await loadUsage();await loadAdminDashboard()}});
 async function token(){if(!user)throw Error("पहले login करें");return user.getIdToken()}
 async function api(path,body,method="POST"){const t=await token();let r;try{r=await fetch(path,{method,headers:{"Content-Type":"application/json",Authorization:"Bearer "+t},...(body===undefined?{}:{body:JSON.stringify(body)})});}catch(e){throw Error(friendlyError(e))}let data={};try{data=await r.json()}catch{}if(!r.ok)throw Error(friendlyError(data.error||("Server error "+r.status)));return data}
 $("generateBtn").onclick=async()=>{const prompt=$("prompt").value.trim();if(prompt.length<5){msg("scriptMessage","कम से कम 5 अक्षर का विषय लिखें।");return}$("generateBtn").disabled=true;msg("scriptMessage","AI स्क्रिप्ट तैयार कर रहा है…");$("scriptOutput").textContent="";try{const d=await api("/api/script/generate",{prompt,language:$("language").value,style:$("style").value,duration:$("duration").value});lastScript=d.script;$("scriptOutput").textContent=lastScript;$("copyScript").classList.remove("hidden");$("saveScript").classList.remove("hidden");msg("scriptMessage","स्क्रिप्ट तैयार है।")}catch(e){msg("scriptMessage",friendlyError(e))}finally{$("generateBtn").disabled=false}};
@@ -34,6 +34,35 @@ $("storyUseVideo").onclick=()=>{$("videoPrompt").value=storyScript;document.getE
 
 async function loadProjects(){try{const data=await api("/api/projects",undefined,"GET");const p=data.projects||[];$("projects").innerHTML=p.length?p.map(x=>'<div class="project" data-project-id="'+escapeHtml(x.id)+'"><b>'+escapeHtml(x.name||x.type||"Project")+'</b><div class="message">'+escapeHtml(x.type||"project")+' · '+escapeHtml(x.status||"saved")+'</div>'+(x.script?'<details><summary>स्क्रिप्ट देखें</summary><pre class="output">'+escapeHtml(x.script)+'</pre></details>':"")+(x.prompt?'<details><summary>विवरण देखें</summary><pre class="output">'+escapeHtml(x.prompt)+'</pre></details>':"")+(x.audioUrl?'<audio controls preload="none" src="'+escapeHtml(x.audioUrl)+'" style="width:100%"></audio><a class="poster-download" href="'+escapeHtml(x.audioUrl)+'" download>Audio डाउनलोड करें</a>':"")+(x.videoUrl?'<a class="poster-download" href="'+escapeHtml(x.videoUrl)+'" target="_blank" rel="noopener">वीडियो खोलें / डाउनलोड करें</a>':"")+'<div class="actions"><button class="secondary project-edit" type="button">Edit</button><button class="secondary project-delete" type="button">Delete</button></div></div>').join(""):"अभी कोई प्रोजेक्ट नहीं।"}catch(e){$("projects").textContent=friendlyError(e)}}
 $("projects").addEventListener("click",async e=>{const card=e.target.closest("[data-project-id]");if(!card)return;const id=card.dataset.projectId;try{if(e.target.closest(".project-delete")){if(!confirm("क्या आप यह प्रोजेक्ट स्थायी रूप से Delete करना चाहते हैं?"))return;await api("/api/projects/"+encodeURIComponent(id),undefined,"DELETE");await loadProjects();return;}if(e.target.closest(".project-edit")){const title=card.querySelector("b")?.textContent||"";const detail=card.querySelectorAll("details pre");const currentPrompt=detail[1]?.textContent||"";const currentScript=detail[0]?.textContent||"";const name=prompt("प्रोजेक्ट का नाम बदलें:",title);if(name===null)return;const projectPrompt=prompt("प्रोजेक्ट का विषय/Prompt एडिट करें:",currentPrompt);if(projectPrompt===null)return;const script=prompt("स्क्रिप्ट/कंटेंट एडिट करें:",currentScript);if(script===null)return;await api("/api/projects/"+encodeURIComponent(id),{name,prompt:projectPrompt,script},"PUT");await loadProjects();}}catch(err){alert(friendlyError(err));}});\nfunction escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function adminDate(value){if(!value)return "—";const d=new Date(value);return Number.isNaN(d.getTime())?"—":d.toLocaleString("en-IN");}
+function adminRows(target,items,kind){
+ const el=$(target);if(!el)return;
+ if(!items?.length){el.textContent="अभी कोई रिकॉर्ड नहीं है।";return;}
+ el.textContent=items.slice(0,100).map(x=>{
+  const who=x.email||x.uid||"—",date=adminDate(x.createdAt);
+  if(kind==="customer")return date+" · "+(x.name||"नाम नहीं")+" · "+who;
+  if(kind==="subscription")return date+" · "+who+" · "+(x.planName||x.plan||"Plan") +" · "+(x.status||"unknown");
+  if(kind==="payment")return date+" · "+who+" · ₹"+(Number(x.amount)||Number(x.amountPaise||0)/100).toFixed(2)+" · "+(x.status||"unknown")+" · "+(x.paymentId||x.gatewayPaymentId||x.id);
+  return date+" · "+who+" · "+(x.feature||"API")+" · "+(x.units||0)+" units · $"+Number(x.estimatedCostUsd||0).toFixed(4)+" · "+(x.status||"success");
+ }).join("\\n");
+}
+async function loadAdminDashboard(){
+ try{
+  const d=await api("/api/admin/dashboard",undefined,"GET");
+  $("adminPanel").classList.remove("hidden");
+  $("adminCustomers").textContent=d.customers??0;
+  $("adminSubs").textContent=d.activeSubscriptions??0;
+  $("adminPayments").textContent=d.successfulPayments??0;
+  $("adminRevenue").textContent="₹"+Number(d.revenueInr||0).toLocaleString("en-IN",{maximumFractionDigits:2});
+  $("adminUsage").textContent=d.usageRequests??0;
+  $("adminCost").textContent="$"+Number(d.estimatedApiCostUsd||0).toFixed(4);
+  adminRows("adminCustomerHistory",d.customersHistory,"customer");
+  adminRows("adminSubscriptionHistory",d.subscriptionsHistory,"subscription");
+  adminRows("adminPaymentHistory",d.paymentsHistory,"payment");
+  adminRows("adminUsageHistory",d.usageHistory,"usage");
+ }catch(e){$("adminPanel").classList.add("hidden");}
+}
+$("refreshAdmin").onclick=loadAdminDashboard;
 async function loadUsage(){
  try{const data=await api("/api/usage",undefined,"GET");const total=Number(data.estimatedCostUsd||0);$("usageSummary").textContent="पिछले 500 रिकॉर्ड में अनुमानित लागत: $"+total.toFixed(4)+" USD";$("usageDetails").textContent=Object.entries(data.totals||{}).map(([feature,v])=>feature+": "+v.requests+" requests · "+v.units+" units · $"+Number(v.estimatedCostUsd||0).toFixed(4)).join("\\n")||"अभी usage रिकॉर्ड नहीं हैं।";}
  catch(e){$("usageSummary").textContent=friendlyError(e);}
