@@ -3,3 +3,19 @@
 
 /* Pricing and recharge plans */
 .pricing-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0 22px}.price-card{display:flex;flex-direction:column;gap:5px;padding:16px;border:1px solid #35405f;border-radius:14px;background:#0d1427}.price-card span{font-size:11px;letter-spacing:1px;color:#aeb8d5;font-weight:800}.price-card strong{font-size:27px;color:#fff}.price-card b{color:#c9d0e8}.price-card.popular{border-color:#6cdb9b;box-shadow:0 0 0 1px #6cdb9b33}.price-card.popular span{color:#6cdb9b}.table-wrap{width:100%;overflow-x:auto}.rate-table{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0 14px}.rate-table th,.rate-table td{padding:10px 9px;text-align:left;border-bottom:1px solid #303b59}.rate-table th{color:#c9c0ff;background:#1b2340}.rate-table td:nth-child(n+2){font-variant-numeric:tabular-nums;white-space:nowrap}@media(max-width:620px){.pricing-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.price-card{padding:12px}.price-card strong{font-size:23px}}
+
+/* Shopkeeper Studio — Royal Purple Premium */
+.shopkeeper-panel{border:1px solid #7254b8;background:linear-gradient(145deg,#21143c 0%,#17152e 58%,#141b31 100%);box-shadow:0 14px 40px #08051266}
+.shopkeeper-panel .eyebrow{color:#d5b7ff}.shop-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0 22px}
+.shop-tools article{display:flex;flex-direction:column;gap:5px;padding:13px;border:1px solid #59427d;border-radius:12px;background:#1a1530}
+.shop-tools article b{color:#f1e6ff;font-size:14px}.shop-tools article span{color:#bfb2d7;font-size:12px}
+.shop-subtitle{margin:20px 0 12px}.shop-plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.shop-plan{display:flex;flex-direction:column;align-items:flex-start;padding:16px;border:1px solid #59427d;border-radius:15px;background:linear-gradient(160deg,#211a39,#101629);min-width:0}
+.shop-plan-featured{border-color:#d8b45e;box-shadow:0 0 0 1px #d8b45e44}
+.plan-kicker{font-size:10px;letter-spacing:1px;color:#d8c4f5;font-weight:850;min-height:30px}
+.shop-plan strong{font-size:30px;color:#f1d28a;line-height:1.2}.shop-plan strong small{font-size:11px;color:#c8bfd8;font-weight:500}
+.shop-plan>b{font-size:13px;color:#fff;margin-top:6px}.shop-plan ul{padding-left:18px;color:#c9c4d8;font-size:12px;line-height:1.8;min-height:125px}
+.shop-select{width:100%;border:0;border-radius:10px;padding:11px;background:linear-gradient(100deg,#8a5cf6,#6541bd);color:#fff;font-weight:800;cursor:pointer}
+.shop-plan-featured .shop-select{background:linear-gradient(100deg,#d8b45e,#9d7425);color:#21172b}
+.shop-footnote{font-size:12px;color:#a99fbd;line-height:1.6}
+@media(max-width:700px){.shop-plans{grid-template-columns:1fr}.shop-tools{grid-template-columns:repeat(2,minmax(0,1fr))}.shop-plan ul{min-height:0}}
