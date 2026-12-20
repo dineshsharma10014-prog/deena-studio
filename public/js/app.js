@@ -9,8 +9,21 @@ $("googleBtn").onclick=async()=>{$("googleBtn").disabled=true;msg("authMessage",
 $("resetPasswordBtn").onclick=async()=>{$("resetPasswordBtn").disabled=true;try{await resetPassword($("email").value);msg("authMessage","यदि इस ईमेल से अकाउंट मौजूद है, तो पासवर्ड रीसेट लिंक भेज दिया जाएगा। Inbox और Spam दोनों जाँचें।")}catch(e){msg("authMessage",friendlyError(e))}finally{$("resetPasswordBtn").disabled=false}};
 $("logoutBtn").onclick=()=>logout();
 googleRedirectReady.catch(error=>msg("authMessage",friendlyError(error)));
-observeAuth(async current=>{user=current;if(user)await loadVoiceOptions();$("authPanel").classList.toggle("hidden",!!user);$("workspace").classList.toggle("hidden",!user);$("logoutBtn").classList.toggle("hidden",!user);$("authState").textContent=user?(user.displayName||user.email):"Sign in required";if(user){await loadProjects();await loadUsage();await loadAdminDashboard()}});
+observeAuth(async current=>{user=current;if(user)await loadVoiceOptions();$("authPanel").classList.toggle("hidden",!!user);$("workspace").classList.toggle("hidden",!user);$("logoutBtn").classList.toggle("hidden",!user);$("authState").textContent=user?(user.displayName||user.email):"Sign in required";if(user){await loadProjects();await loadUsage();await loadAdminDashboard();await loadWallet()}});
 async function token(){if(!user)throw Error("पहले login करें");return user.getIdToken()}
+async function loadWallet(){
+ try{const data=await api("/api/wallet",undefined,"GET");$("walletPoints").textContent=Number(data.points||0).toLocaleString("en-IN")+" पॉइंट";$("videoCapacity").textContent="अधिकतम "+Math.floor(Number(data.points)||0)+" सेकंड";return data.points||0;}
+ catch(e){$("walletPoints").textContent="उपलब्ध नहीं";$("walletCapacity")?.textContent;msg("walletMessage",friendlyError(e));return 0;}
+}
+$("checkVideoPoints").onclick=async()=>{
+ const requestedSeconds=Number($("requestedVideoSeconds").value);
+ if(!Number.isInteger(requestedSeconds)||requestedSeconds<1||requestedSeconds>600){msg("walletMessage","1 से 600 सेकंड के बीच अवधि चुनें।");return;}
+ $("checkVideoPoints").disabled=true;msg("walletMessage","आपके पॉइंट जाँचे जा रहे हैं…");
+ try{const data=await api("/api/video/quote",{requestedSeconds});$("walletPoints").textContent=data.balance+" पॉइंट";$("videoCapacity").textContent="बन सकेंगे "+data.allowedSeconds+" सेकंड";msg("walletMessage",data.allowedSeconds>0?(data.limitedByBalance?"आपके पॉइंट के अनुसार वीडियो "+data.allowedSeconds+" सेकंड तक सीमित होगी।":"आपके पॉइंट पर्याप्त हैं।"):"आपके पास पॉइंट नहीं हैं। पहले रिचार्ज करें।");}
+ catch(e){msg("walletMessage",friendlyError(e));}
+ finally{$("checkVideoPoints").disabled=false;}
+};
+
 async function api(path,body,method="POST"){const t=await token();let r;try{r=await fetch(path,{method,headers:{"Content-Type":"application/json",Authorization:"Bearer "+t},...(body===undefined?{}:{body:JSON.stringify(body)})});}catch(e){throw Error(friendlyError(e))}let data={};try{data=await r.json()}catch{}if(!r.ok)throw Error(friendlyError(data.error||("Server error "+r.status)));return data}
 $("generateBtn").onclick=async()=>{const prompt=$("prompt").value.trim();if(prompt.length<5){msg("scriptMessage","कम से कम 5 अक्षर का विषय लिखें।");return}$("generateBtn").disabled=true;msg("scriptMessage","AI स्क्रिप्ट तैयार कर रहा है…");$("scriptOutput").textContent="";try{const d=await api("/api/script/generate",{prompt,language:$("language").value,style:$("style").value,duration:$("duration").value});lastScript=d.script;$("scriptOutput").textContent=lastScript;$("copyScript").classList.remove("hidden");$("saveScript").classList.remove("hidden");msg("scriptMessage","स्क्रिप्ट तैयार है।")}catch(e){msg("scriptMessage",friendlyError(e))}finally{$("generateBtn").disabled=false}};
 $("copyScript").onclick=async()=>{await navigator.clipboard.writeText(lastScript);msg("scriptMessage","कॉपी हो गई।")};
