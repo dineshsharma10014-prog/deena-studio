@@ -77,6 +77,24 @@ async function loadAdminDashboard(){
  }catch(e){$("adminPanel").classList.add("hidden");}
 }
 $("refreshAdmin").onclick=loadAdminDashboard;
+
+$("adminWalletAdjust").onclick=async()=>{
+ const button=$("adminWalletAdjust"),uid=$("adminTargetUid").value.trim(),wallet=$("adminWalletType").value,amount=Number($("adminWalletAmount").value),reason=$("adminWalletReason").value.trim();
+ if(!uid||!Number.isSafeInteger(amount)||amount===0||!reason){msg("adminWalletMessage","UID, शून्य से अलग पूर्णांक क्रेडिट और कारण भरें।");return;}
+ button.disabled=true;msg("adminWalletMessage","सुरक्षित रूप से Wallet अपडेट हो रहा है…");
+ try{const result=await api("/api/admin/wallet-adjust",{uid,wallet,amount,reason});msg("adminWalletMessage","Wallet अपडेट हुआ। नया बैलेंस: "+result.balance);await loadAdminDashboard();if(uid===user?.uid)await loadWallet();}
+ catch(error){msg("adminWalletMessage",friendlyError(error));}
+ finally{button.disabled=false;}
+};
+$("adminActivatePlan").onclick=async()=>{
+ const button=$("adminActivatePlan"),uid=$("adminTargetUid").value.trim(),planName=$("adminPlanName").value.trim(),days=Number($("adminPlanDays").value),videoPoints=Number($("adminPlanPoints").value||0),designCredits=Number($("adminPlanCredits").value||0),reason=$("adminPlanReason").value.trim();
+ if(!uid||!planName||!Number.isInteger(days)||days<1||!Number.isSafeInteger(videoPoints)||videoPoints<0||!Number.isSafeInteger(designCredits)||designCredits<0||!reason){msg("adminPlanMessage","UID, प्लान, वैध अवधि, क्रेडिट और कारण भरें।");return;}
+ button.disabled=true;msg("adminPlanMessage","Subscription रिकॉर्ड बनाया जा रहा है…");
+ try{const result=await api("/api/admin/subscriptions/manual",{uid,planName,days,videoPoints,designCredits,reason});msg("adminPlanMessage","Subscription सक्रिय हुआ। समाप्ति: "+new Date(result.endsAt).toLocaleDateString("en-IN"));await loadAdminDashboard();if(uid===user?.uid)await loadWallet();}
+ catch(error){msg("adminPlanMessage",friendlyError(error));}
+ finally{button.disabled=false;}
+};
+
 async function loadUsage(){
  try{const data=await api("/api/usage",undefined,"GET");const total=Number(data.estimatedCostUsd||0);$("usageSummary").textContent="पिछले 500 रिकॉर्ड में अनुमानित लागत: $"+total.toFixed(4)+" USD";$("usageDetails").textContent=Object.entries(data.totals||{}).map(([feature,v])=>feature+": "+v.requests+" requests · "+v.units+" units · $"+Number(v.estimatedCostUsd||0).toFixed(4)).join("\\n")||"अभी usage रिकॉर्ड नहीं हैं।";}
  catch(e){$("usageSummary").textContent=friendlyError(e);}
