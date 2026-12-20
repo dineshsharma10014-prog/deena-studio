@@ -226,7 +226,7 @@ app.get('/api/admin/dashboard', requireUser, userApiLimiter, requireAdmin, async
     const recent=(items)=>items.sort((a,b)=>((b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0))).slice(0,100).map(x=>({...x,createdAt:x.createdAt?.toDate?.()?.toISOString?.()||null}));
     res.json({
       customers:users.length,activeSubscriptions:activeSubscriptions.length,subscriptionRecords:subscriptions.length,
-      successfulPayments:paid.length,revenueInr:revenuePaise/100,estimatedApiCostUsd,
+      successfulPayments:paid.length,revenueInr:revenuePaise/100,estimatedApiCostUsd:estimatedCostUsd,
       usageRequests:usage.length,
       customersHistory:recent(users.map(u=>({...u,createdAt:u.createdAt}))),
       subscriptionsHistory:recent(subscriptions),paymentsHistory:recent(payments),usageHistory:recent(usage),
