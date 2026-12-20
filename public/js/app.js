@@ -31,3 +31,17 @@ async function pollVideo(id){for(let i=0;i<90;i++){await new Promise(r=>setTimeo
 
 // Shopkeeper Studio plan selection (payment activation is intentionally not implied).
 document.querySelectorAll(".shop-select").forEach(button=>{button.addEventListener("click",()=>{const box=document.getElementById("shopPlanMessage");if(box)box.textContent="आपने "+button.dataset.plan+" चुना है। ऑनलाइन भुगतान और सब्सक्रिप्शन/क्रेडिट सक्रिय करने की सुविधा अभी सेटअप होना बाकी है; अभी कोई भुगतान नहीं लिया गया है।";document.querySelectorAll(".shop-select").forEach(b=>b.classList.remove("selected"));button.classList.add("selected");});});
+
+/* Script-to-poster generation in Shopkeeper Studio */
+$("posterGenerate").onclick=async()=>{
+ const script=$("posterScript").value.trim();
+ if(script.length<8){msg("posterMessage","कृपया कम से कम 8 अक्षरों की स्क्रिप्ट लिखें।");return;}
+ const button=$("posterGenerate");button.disabled=true;$("posterResult").classList.add("hidden");msg("posterMessage","AI आपकी स्क्रिप्ट पढ़कर पोस्टर डिजाइन कर रहा है। कृपया प्रतीक्षा करें…");
+ try{
+  const data=await api("/api/poster/generate",{script,language:$("posterLanguage").value,style:$("posterStyle").value,size:$("posterSize").value});
+  const url="data:"+(data.mimeType||"image/png")+";base64,"+data.imageBase64;
+  $("posterImage").src=url;$("posterDownload").href=url;$("posterResult").classList.remove("hidden");
+  msg("posterMessage","आपकी स्क्रिप्ट के अनुसार पोस्टर तैयार है। डाउनलोड करने से पहले सभी लिखे हुए विवरण जाँच लें।");
+ }catch(e){msg("posterMessage",e.message)}
+ finally{button.disabled=false;}
+};
