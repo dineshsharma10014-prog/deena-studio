@@ -6,10 +6,13 @@ import rateLimit from 'express-rate-limit';
 import OpenAI from 'openai';
 import admin from 'firebase-admin';
 import textToSpeech from '@google-cloud/text-to-speech';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
-app.use(helmet());
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: (process.env.APP_ORIGIN || '').split(',').filter(Boolean), credentials: true }));
 app.use(express.json({ limit: '2mb' }));
 app.use('/api/', rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }));
@@ -17,7 +20,7 @@ app.use('/api/', rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true,
 let db = null;
 if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
   const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-  admin.initializeApp({ credential: admin.credential.cert(serviceAccount), storageBucket: process.env.FIREBASE_STORAGE_BUCKET || undefined });
+  if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
   db = admin.firestore();
 }
 const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
@@ -25,15 +28,16 @@ const tts = new textToSpeech.TextToSpeechClient();
 
 async function requireUser(req, res, next) {
   try {
-    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const token = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
     if (!token || !admin.apps.length) return res.status(401).json({ error: 'Firebase sign-in required' });
     req.user = await admin.auth().verifyIdToken(token);
     next();
   } catch { res.status(401).json({ error: 'Invalid or expired sign-in token' }); }
 }
 function requireOpenAI(req,res,next) { if (!openai) return res.status(503).json({error:'AI script service is not configured'}); next(); }
+function requireWaveSpeed(req,res,next) { if (!process.env.WAVESPEED_API_KEY) return res.status(503).json({error:'Video generation is not configured. Add WAVESPEED_API_KEY in hosting secrets.'}); next(); }
 
-app.get('/health', (_req,res) => res.json({ ok:true, service:'Deena Studio API', firebase:!!db, scriptAI:!!openai, voiceAI:!!process.env.GOOGLE_APPLICATION_CREDENTIALS || !!process.env.FIREBASE_SERVICE_ACCOUNT_JSON }));
+app.get('/health', (_req,res) => res.json({ ok:true, service:'Deena Studio API', firebase:!!db, scriptAI:!!openai, voiceAI:!!process.env.GOOGLE_APPLICATION_CREDENTIALS || !!process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON, videoAI:!!process.env.WAVESPEED_API_KEY }));
 app.post('/api/script/generate', requireUser, requireOpenAI, async (req,res) => {
   try {
     const { prompt, language='Hindi', style='cinematic', duration='60 seconds' } = req.body || {};
@@ -52,6 +56,34 @@ app.post('/api/voice/synthesize', requireUser, async (req,res) => {
     res.json({audioBase64:Buffer.from(result.audioContent || []).toString('base64'),mimeType:'audio/mpeg'});
   } catch(e) { res.status(502).json({error:'Voice service unavailable; configure Google Cloud Text-to-Speech credentials'}); }
 });
+// Wan 2.2 text-to-video: one request creates a 5- or 8-second clip.
+// Submit is deliberately never retried automatically to avoid duplicate billed jobs.
+app.post('/api/video/generate', requireUser, requireWaveSpeed, async (req,res) => {
+  try {
+    const {prompt, duration=5, orientation='portrait'}=req.body||{};
+    if(typeof prompt!=='string'||prompt.trim().length<8||prompt.length>5000) return res.status(400).json({error:'Video prompt must be 8–5000 characters.'});
+    if(![5,8].includes(Number(duration))) return res.status(400).json({error:'Wan 2.2 currently supports 5 or 8 seconds per clip.'});
+    const response=await fetch('https://api.wavespeed.ai/api/v3/wavespeed-ai/wan-2.2/t2v-720p',{method:'POST',headers:{Authorization:`Bearer ${process.env.WAVESPEED_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({prompt:prompt.trim(),size:orientation==='landscape'?'1280*720':'720*1280',duration:Number(duration)})});
+    const payload=await response.json();
+    if(!response.ok) return res.status(502).json({error:payload.message||'WaveSpeedAI rejected the video request.'});
+    const data=payload.data||payload;
+    if(!data.id) return res.status(502).json({error:'Video provider did not return a task ID.'});
+    if(db) await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(String(data.id)).set({prompt:prompt.trim(),status:data.status||'created',createdAt:admin.firestore.FieldValue.serverTimestamp(),model:'wavespeed-ai/wan-2.2/t2v-720p'});
+    res.status(202).json({id:data.id,status:data.status||'created',model:'Wan 2.2 T2V 720p'});
+  } catch(e) { res.status(502).json({error:'Video request could not be submitted.'}); }
+});
+app.get('/api/video/status/:id', requireUser, requireWaveSpeed, async (req,res) => {
+  try {
+    const id=String(req.params.id||'');
+    if(!/^[A-Za-z0-9_-]{4,160}$/.test(id)) return res.status(400).json({error:'Invalid task ID.'});
+    if(db){const owned=await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(id).get();if(!owned.exists)return res.status(404).json({error:'Video task not found for this account.'});}
+    const response=await fetch(`https://api.wavespeed.ai/api/v3/predictions/${encodeURIComponent(id)}/result`,{headers:{Authorization:`Bearer ${process.env.WAVESPEED_API_KEY}`}});
+    const payload=await response.json();
+    if(!response.ok)return res.status(502).json({error:'Could not retrieve video status.'});
+    const data=payload.data||payload;
+    res.json({id:data.id,status:data.status,outputs:data.outputs||[],error:data.error||null});
+  } catch(e){res.status(502).json({error:'Video status check failed.'});}
+});
 app.get('/api/projects', requireUser, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
   const snap=await db.collection('users').doc(req.user.uid).collection('projects').orderBy('createdAt','desc').limit(50).get();
@@ -63,5 +95,7 @@ app.post('/api/projects', requireUser, async (req,res) => {
   const ref=await db.collection('users').doc(req.user.uid).collection('projects').add({name:String(name).slice(0,120),type:String(type).slice(0,40),prompt:String(prompt).slice(0,12000),status:'draft',createdAt:admin.firestore.FieldValue.serverTimestamp()});
   res.status(201).json({id:ref.id});
 });
+app.use(express.static(path.join(__dirname,'..','public')));
+app.get('*',(req,res,next)=>{if(req.path.startsWith('/api/'))return next();res.sendFile(path.join(__dirname,'..','public','index.html'));});
 app.use((err,_req,res,_next)=>{ console.error(err); res.status(500).json({error:'Internal server error'}); });
 app.listen(port,()=>console.log(`Deena Studio API listening on ${port}`));
