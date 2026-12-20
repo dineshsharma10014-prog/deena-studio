@@ -1,10 +1,10 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    match /users/{userId}/{allPaths=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId
-        && request.resource.size < 200 * 1024 * 1024;
+    // Storage uploads are not yet exposed in the app. Keep client access
+    // disabled until a validated upload/download flow is implemented.
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
-    match /{allPaths=**} { allow read, write: if false; }
   }
 }
