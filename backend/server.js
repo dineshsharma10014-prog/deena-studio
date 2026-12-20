@@ -197,6 +197,28 @@ app.post('/api/video/enhance-prompt', requireUser, userApiLimiter, expensiveUser
 });
 // Wan 2.2 text-to-video: one request creates a 5- or 8-second clip.
 // Submit is deliberately never retried automatically to avoid duplicate billed jobs.
+// Server-authoritative points wallet. Credits are added only by verified payment processing.
+app.get('/api/wallet', requireUser, userApiLimiter, async (req,res) => {
+  if(!db)return res.status(503).json({error:'Wallet database is not configured.'});
+  try{
+    const ref=db.collection('users').doc(req.user.uid).collection('wallet').doc('balance');
+    const snap=await ref.get();
+    const balance=Math.max(0,Number(snap.data()?.points)||0);
+    const ledger=await db.collection('users').doc(req.user.uid).collection('wallet').orderBy('createdAt','desc').limit(50).get();
+    res.json({points:balance,history:ledger.docs.filter(d=>d.id!=='balance').map(d=>({id:d.id,...d.data(),createdAt:d.data().createdAt?.toDate?.()?.toISOString?.()||null}))});
+  }catch(error){firestoreError(res,error,'Read points wallet');}
+});
+app.post('/api/video/quote', requireUser, userApiLimiter, async (req,res) => {
+  if(!db)return res.status(503).json({error:'Wallet database is not configured.'});
+  try{
+    const requestedSeconds=Math.floor(Number(req.body?.requestedSeconds));
+    if(!Number.isFinite(requestedSeconds)||requestedSeconds<1||requestedSeconds>600)return res.status(400).json({error:'वीडियो अवधि 1 से 600 सेकंड के बीच रखें।'});
+    const snap=await db.collection('users').doc(req.user.uid).collection('wallet').doc('balance').get();
+    const points=Math.max(0,Number(snap.data()?.points)||0);
+    const allowedSeconds=Math.min(requestedSeconds,points);
+    res.json({balance:points,requestedSeconds,allowedSeconds,pointsRequired:allowedSeconds,pointsRemaining:points-allowedSeconds,canGenerate:allowedSeconds>0,limitedByBalance:allowedSeconds<requestedSeconds,rate:'1 point = 1 second'});
+  }catch(error){firestoreError(res,error,'Quote video points');}
+});
 app.post('/api/video/generate', requireUser, userApiLimiter, expensiveUserLimiter, requireWaveSpeed, async (req,res) => {
   if (!db) return res.status(503).json({error:'Video task storage is not configured. Configure Firebase before generating videos.'});
   try {
