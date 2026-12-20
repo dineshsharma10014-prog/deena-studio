@@ -70,7 +70,6 @@ app.post('/api/script/generate', requireUser, requireOpenAI, async (req,res) => 
     if (typeof prompt !== 'string' || prompt.trim().length < 5 || prompt.length > 12000) return res.status(400).json({error:'Please provide a script idea between 5 and 12000 characters'});
     const out = await openai.chat.completions.create({model:process.env.OPENAI_MODEL || 'gpt-4o-mini',messages:[{role:'system',content:'You are Deena Studio scriptwriter. Create original, production-ready video scripts with scene-by-scene visuals, narration and shot prompts. Do not claim to render video.'},{role:'user',content:`Language: ${language}\nStyle: ${style}\nTarget duration: ${duration}\nIdea: ${prompt}`}],temperature:0.7});
     const script = out.choices?.[0]?.message?.content || '';
-    if (db) await db.collection('users').doc(req.user.uid).collection('projects').add({type:'script',prompt,script,createdAt:admin.firestore.FieldValue.serverTimestamp()});
     res.json({script});
   } catch(e) { res.status(502).json({error:'Script generation failed',detail:process.env.NODE_ENV==='development'?e.message:undefined}); }
 });
@@ -132,14 +131,50 @@ app.get('/api/video/status/:id', requireUser, requireWaveSpeed, async (req,res) 
 });
 app.get('/api/projects', requireUser, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
-  const snap=await db.collection('users').doc(req.user.uid).collection('projects').orderBy('createdAt','desc').limit(50).get();
-  res.json({projects:snap.docs.map(d=>({id:d.id,...d.data()}))});
+  try {
+    const snap=await db.collection('users').doc(req.user.uid).collection('projects').orderBy('createdAt','desc').limit(100).get();
+    res.json({projects:snap.docs.map(d=>({id:d.id,...d.data()}))});
+  } catch { res.status(500).json({error:'Could not load projects.'}); }
 });
 app.post('/api/projects', requireUser, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
-  const {name='',type='video',prompt='',videoUrl='',status='draft'}=req.body || {};
-  const ref=await db.collection('users').doc(req.user.uid).collection('projects').add({name:String(name).slice(0,120),type:String(type).slice(0,40),prompt:String(prompt).slice(0,12000),videoUrl:typeof videoUrl==='string'&&/^https:\/\//i.test(videoUrl)?videoUrl:'',status:String(status).slice(0,40),createdAt:admin.firestore.FieldValue.serverTimestamp()});
-  res.status(201).json({id:ref.id});
+  try {
+    const {name='',type='video',prompt='',script='',videoUrl='',status='draft'}=req.body||{};
+    if(typeof prompt!=='string'||typeof script!=='string'||prompt.length>12000||script.length>30000) return res.status(400).json({error:'Project content is too large or invalid.'});
+    const ref=await db.collection('users').doc(req.user.uid).collection('projects').add({
+      name:String(name).slice(0,120),type:String(type).slice(0,40),prompt,script,
+      videoUrl:typeof videoUrl==='string'&&/^https:\/\//i.test(videoUrl)?videoUrl:'',
+      status:String(status).slice(0,40),createdAt:admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt:admin.firestore.FieldValue.serverTimestamp()
+    });
+    res.status(201).json({id:ref.id});
+  } catch { res.status(500).json({error:'Could not save project.'}); }
+});
+app.put('/api/projects/:id', requireUser, async (req,res) => {
+  if (!db) return res.status(503).json({error:'Firebase database is not configured'});
+  const id=String(req.params.id||'');
+  if(!/^[A-Za-z0-9_-]{8,160}$/.test(id)) return res.status(400).json({error:'Invalid project ID.'});
+  const {name,prompt,script,status}=req.body||{};
+  const patch={updatedAt:admin.firestore.FieldValue.serverTimestamp()};
+  if(name!==undefined){if(typeof name!=='string'||name.length>120)return res.status(400).json({error:'Project name is invalid.'});patch.name=name.trim();}
+  if(prompt!==undefined){if(typeof prompt!=='string'||prompt.length>12000)return res.status(400).json({error:'Project prompt is invalid.'});patch.prompt=prompt;}
+  if(script!==undefined){if(typeof script!=='string'||script.length>30000)return res.status(400).json({error:'Project script is invalid.'});patch.script=script;}
+  if(status!==undefined){if(typeof status!=='string'||status.length>40)return res.status(400).json({error:'Project status is invalid.'});patch.status=status;}
+  try {
+    const ref=db.collection('users').doc(req.user.uid).collection('projects').doc(id);
+    const doc=await ref.get(); if(!doc.exists)return res.status(404).json({error:'Project not found.'});
+    await ref.update(patch); res.json({ok:true});
+  } catch { res.status(500).json({error:'Could not update project.'}); }
+});
+app.delete('/api/projects/:id', requireUser, async (req,res) => {
+  if (!db) return res.status(503).json({error:'Firebase database is not configured'});
+  const id=String(req.params.id||'');
+  if(!/^[A-Za-z0-9_-]{8,160}$/.test(id)) return res.status(400).json({error:'Invalid project ID.'});
+  try {
+    const ref=db.collection('users').doc(req.user.uid).collection('projects').doc(id);
+    const doc=await ref.get(); if(!doc.exists)return res.status(404).json({error:'Project not found.'});
+    await ref.delete(); res.json({ok:true});
+  } catch { res.status(500).json({error:'Could not delete project.'}); }
 });
 app.use(express.static(path.join(__dirname,'..','public')));
 app.get('*',(req,res,next)=>{if(req.path.startsWith('/api/'))return next();res.sendFile(path.join(__dirname,'..','public','index.html'));});
