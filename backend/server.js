@@ -89,7 +89,8 @@ const estimatedRates = {
  voicePer1000Chars:Number(process.env.EST_COST_VOICE_PER_1000_CHARS_USD||0),
  videoPerClip:Number(process.env.EST_COST_VIDEO_PER_CLIP_USD||0)
 };
-\nasync function requireUser(req, res, next) {
+
+async function requireUser(req, res, next) {
   try {
     const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token || !admin.apps.length) return res.status(401).json({ error: 'Firebase sign-in required' });
