@@ -13,7 +13,18 @@ const app = express();
 const port = Number(process.env.PORT || 3000);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(cors({ origin: (process.env.APP_ORIGIN || '').split(',').filter(Boolean), credentials: true }));
+const allowedOrigins = (process.env.APP_ORIGIN || '')
+  .split(',')
+  .map(value => value.trim())
+  .filter(Boolean);
+app.use(cors({
+  origin(origin, callback) {
+    // Allow non-browser health checks and same-origin/local development requests.
+    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error('Origin is not allowed by Deena Studio API CORS policy'));
+  },
+  credentials: true
+}));
 app.use(express.json({ limit: '2mb' }));
 app.use('/api/', rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }));
 
@@ -50,7 +61,7 @@ async function requireUser(req, res, next) {
 function requireOpenAI(req,res,next) { if (!openai) return res.status(503).json({error:'AI script service is not configured'}); next(); }
 function requireWaveSpeed(req,res,next) { if (!process.env.WAVESPEED_API_KEY) return res.status(503).json({error:'Video generation is not configured. Add WAVESPEED_API_KEY in hosting secrets.'}); next(); }
 
-app.get('/health', (_req,res) => res.json({ ok:true, service:'Deena Studio API', firebase:!!db, scriptAI:!!openai, voiceAI:!!process.env.GOOGLE_APPLICATION_CREDENTIALS || !!process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON, videoAI:!!process.env.WAVESPEED_API_KEY }));
+app.get('/health', (_req,res) => res.json({ ok:true, service:'Deena Studio API', firebase:!!db, scriptAI:!!openai, voiceAI:!!tts, videoAI:!!process.env.WAVESPEED_API_KEY }));
 app.post('/api/script/generate', requireUser, requireOpenAI, async (req,res) => {
   try {
     const { prompt, language='Hindi', style='cinematic', duration='60 seconds' } = req.body || {};
