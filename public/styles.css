@@ -155,3 +155,17 @@ input:focus,textarea:focus,select:focus{outline:2px solid #c7b9f4;outline-offset
 .notice{background:#fffaf0;border-color:#ead9ac}
 footer{color:#778197}
 @media(max-width:620px){main{padding:14px 12px 42px}.hero{padding:22px 18px;border-radius:18px}.panel{padding:16px;border-radius:16px}.primary{width:100%}.sectionHead{align-items:flex-start}}
+
+
+/* Ready Template Editor and print preview */
+.template-editor{margin:22px 0;padding:18px;border:1px solid #ded6f0;border-radius:16px;background:#fff}
+.template-preview{margin:18px auto;padding:28px 22px;max-width:680px;min-height:360px;text-align:center;white-space:normal;overflow-wrap:anywhere;border:5px solid #5141A5;border-radius:14px;background:linear-gradient(145deg,#fff,#f7f3ff);color:#27324A}
+.template-preview>p{white-space:pre-wrap;line-height:1.6}
+.template-preview h2{font-size:clamp(25px,5vw,38px);color:#5141A5;overflow-wrap:anywhere}
+.template-preview h3{font-size:clamp(20px,4vw,28px);overflow-wrap:anywhere}
+.template-preview strong{display:block;margin:20px 0;color:#9A762D;font-size:clamp(22px,4vw,32px)}
+.template-preview small{display:block;margin-top:18px;font-size:14px}
+.template-sale{border-color:#B98C35;background:#fffaf0}
+.template-sale h2{color:#8C2F22}
+.template-menu{border:8px double #5141A5;background:#fff}
+@media print{body{background:#fff}.template-preview{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
