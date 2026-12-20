@@ -97,6 +97,12 @@ const estimatedRates = {
     next();
   } catch { res.status(401).json({ error: 'Invalid or expired sign-in token' }); }
 }
+function requireAdmin(req,res,next) {
+  const admins=(process.env.ADMIN_UIDS||'').split(',').map(v=>v.trim()).filter(Boolean);
+  if(!admins.length)return res.status(503).json({error:'Admin access is not configured. Set ADMIN_UIDS in hosting environment.'});
+  if(!admins.includes(req.user?.uid))return res.status(403).json({error:'Admin access required.'});
+  next();
+}
 function requireOpenAI(req,res,next) { if (!openai) return res.status(503).json({error:'AI script service is not configured'}); next(); }
 function requireWaveSpeed(req,res,next) { if (!process.env.WAVESPEED_API_KEY) return res.status(503).json({error:'Video generation is not configured. Add WAVESPEED_API_KEY in hosting secrets.'}); next(); }
 
@@ -107,7 +113,8 @@ app.post('/api/script/generate', requireUser, userApiLimiter, expensiveUserLimit
     if (typeof prompt !== 'string' || prompt.trim().length < 5 || prompt.length > 12000) return res.status(400).json({error:'Please provide a script idea between 5 and 12000 characters'});
     const out = await openai.chat.completions.create({model:process.env.OPENAI_MODEL || 'gpt-4o-mini',messages:[{role:'system',content:'You are Deena Studio scriptwriter. Create original, production-ready video scripts with scene-by-scene visuals, narration and shot prompts. Do not claim to render video.'},{role:'user',content:`Language: ${language}\nStyle: ${style}\nTarget duration: ${duration}\nIdea: ${prompt}`}],temperature:0.7});
     const script = out.choices?.[0]?.message?.content || '';
-    await recordUsage(req.user.uid,{feature:'script',model:process.env.OPENAI_MODEL||'gpt-4o-mini',units:1,estimatedCostUsd:estimatedRates.script});\n    res.json({script});
+    await recordUsage(req.user.uid,{feature:'script',model:process.env.OPENAI_MODEL||'gpt-4o-mini',units:1,estimatedCostUsd:estimatedRates.script});
+    res.json({script});
   } catch(e) { res.status(502).json({error:'Script generation failed',detail:process.env.NODE_ENV==='development'?e.message:undefined}); }
 });
 // Generate a shopkeeper poster directly from the user's script using OpenAI Images.
@@ -120,7 +127,8 @@ app.post('/api/poster/generate', requireUser, userApiLimiter, expensiveUserLimit
     const result=await openai.images.generate({model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1',prompt,size,quality:'medium',n:1});
     const imageData=result.data?.[0]?.b64_json;
     if(!imageData) return res.status(502).json({error:'Image provider did not return a poster image.'});
-    await recordUsage(req.user.uid,{feature:'poster',model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1',units:1,estimatedCostUsd:estimatedRates.poster});\n    res.json({imageBase64:imageData,mimeType:'image/png'});
+    await recordUsage(req.user.uid,{feature:'poster',model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1',units:1,estimatedCostUsd:estimatedRates.poster});
+    res.json({imageBase64:imageData,mimeType:'image/png'});
   } catch(e) {
     res.status(502).json({error:'AI poster generation failed. Check OpenAI image API access and billing.',detail:process.env.NODE_ENV==='development'?e.message:undefined});
   }
@@ -160,7 +168,8 @@ app.post('/api/voice/synthesize', requireUser, userApiLimiter, expensiveUserLimi
       audioUrl,voiceName,languageCode,status:'completed',
       createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()
     });
-    await recordUsage(req.user.uid,{feature:'voice',model:voiceName,units:text.trim().length,estimatedCostUsd:(text.trim().length/1000)*estimatedRates.voicePer1000Chars});\n    res.status(201).json({projectId:project.id,audioUrl,mimeType:'audio/mpeg',voiceName,languageCode});
+    await recordUsage(req.user.uid,{feature:'voice',model:voiceName,units:text.trim().length,estimatedCostUsd:(text.trim().length/1000)*estimatedRates.voicePer1000Chars});
+    res.status(201).json({projectId:project.id,audioUrl,mimeType:'audio/mpeg',voiceName,languageCode});
   } catch(e) {
     console.error('Voice synthesis/storage failed:',e.message);
     res.status(502).json({error:'Voice generation or permanent audio saving failed. Check Google TTS and Firebase Storage configuration.'});
@@ -180,7 +189,8 @@ app.post('/api/video/generate', requireUser, userApiLimiter, expensiveUserLimite
     const data=payload.data||payload;
     if(!data.id) return res.status(502).json({error:'Video provider did not return a task ID.'});
     if(db) await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(String(data.id)).set({prompt:prompt.trim(),status:data.status||'created',createdAt:admin.firestore.FieldValue.serverTimestamp(),model:'wavespeed-ai/wan-2.2/t2v-720p-ultra-fast'});
-    await recordUsage(req.user.uid,{feature:'video',model:'wavespeed-ai/wan-2.2/t2v-720p-ultra-fast',units:Number(duration),estimatedCostUsd:estimatedRates.videoPerClip,status:'submitted'});\n    res.status(202).json({id:data.id,status:data.status||'created',model:'Wan 2.2 T2V 720p'});
+    await recordUsage(req.user.uid,{feature:'video',model:'wavespeed-ai/wan-2.2/t2v-720p-ultra-fast',units:Number(duration),estimatedCostUsd:estimatedRates.videoPerClip,status:'submitted'});
+    res.status(202).json({id:data.id,status:data.status||'created',model:'Wan 2.2 T2V 720p'});
   } catch(e) { res.status(502).json({error:'Video request could not be submitted.'}); }
 });
 app.get('/api/video/status/:id', requireUser, userApiLimiter, requireWaveSpeed, async (req,res) => {
@@ -197,6 +207,32 @@ app.get('/api/video/status/:id', requireUser, userApiLimiter, requireWaveSpeed, 
     if(data.status){await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(id).set({status:data.status,outputs:data.outputs||[],error:data.error||null,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});}
     res.json({id:data.id,status:data.status,outputs:data.outputs||[],error:data.error||null});
   } catch(e){res.status(502).json({error:'Video status check failed.'});}
+});
+app.get('/api/admin/dashboard', requireUser, userApiLimiter, requireAdmin, async (req,res) => {
+  if(!db)return res.status(503).json({error:'Firebase database is not configured.'});
+  try {
+    const usersSnap=await db.collection('users').get();
+    const users=usersSnap.docs.map(doc=>({uid:doc.id,...doc.data()}));
+    const subscriptionSnaps=await Promise.all(users.map(u=>db.collection('users').doc(u.uid).collection('subscriptions').get()));
+    const paymentSnaps=await Promise.all(users.map(u=>db.collection('users').doc(u.uid).collection('payments').get()));
+    const usageSnaps=await Promise.all(users.map(u=>db.collection('users').doc(u.uid).collection('usage').get()));
+    const subscriptions=subscriptionSnaps.flatMap((snap,i)=>snap.docs.map(d=>({id:d.id,uid:users[i].uid,email:users[i].email||'',...d.data()})));
+    const payments=paymentSnaps.flatMap((snap,i)=>snap.docs.map(d=>({id:d.id,uid:users[i].uid,email:users[i].email||'',...d.data()})));
+    const usage=usageSnaps.flatMap((snap,i)=>snap.docs.map(d=>({id:d.id,uid:users[i].uid,email:users[i].email||'',...d.data()})));
+    const paid=payments.filter(p=>['paid','captured','success','completed'].includes(String(p.status||'').toLowerCase()));
+    const revenuePaise=paid.reduce((sum,p)=>sum+(Number(p.amountPaise)||Math.round((Number(p.amount)||0)*100)),0);
+    const activeSubscriptions=subscriptions.filter(x=>['active','trialing'].includes(String(x.status||'').toLowerCase()));
+    const estimatedCostUsd=usage.reduce((sum,x)=>sum+(Number(x.estimatedCostUsd)||0),0);
+    const recent=(items)=>items.sort((a,b)=>((b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0))).slice(0,100).map(x=>({...x,createdAt:x.createdAt?.toDate?.()?.toISOString?.()||null}));
+    res.json({
+      customers:users.length,activeSubscriptions:activeSubscriptions.length,subscriptionRecords:subscriptions.length,
+      successfulPayments:paid.length,revenueInr:revenuePaise/100,estimatedApiCostUsd,
+      usageRequests:usage.length,
+      customersHistory:recent(users.map(u=>({...u,createdAt:u.createdAt}))),
+      subscriptionsHistory:recent(subscriptions),paymentsHistory:recent(payments),usageHistory:recent(usage),
+      note:'Revenue includes only payment records with paid/captured/success/completed status. Add payment records only from verified gateway webhooks.'
+    });
+  } catch(error){firestoreError(res,error,'Admin dashboard');}
 });
 app.get('/api/usage', requireUser, userApiLimiter, async (req,res) => {
   if(!db)return res.status(503).json({error:'Usage tracking database is not configured.'});
