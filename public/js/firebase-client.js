@@ -2,7 +2,7 @@
 import { auth, db } from "./firebase-config.js";
 import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
+  GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, sendPasswordResetEmail,
   updateProfile, setPersistence, browserLocalPersistence
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
@@ -46,6 +46,11 @@ export async function loginWithGoogle() {
 }
 export const observeAuth = callback => onAuthStateChanged(auth, callback);
 export const logout = () => signOut(auth);
+export async function resetPassword(email) {
+ const value=String(email||"").trim();
+ if(!value) throw new Error("अपना ईमेल लिखें।");
+ await sendPasswordResetEmail(auth,value);
+}
 
 export async function saveProject({ name = "", type = "video", prompt = "", status = "draft" } = {}) {
   const user = auth.currentUser;
