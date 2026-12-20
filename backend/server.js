@@ -176,6 +176,25 @@ app.post('/api/voice/synthesize', requireUser, userApiLimiter, expensiveUserLimi
     res.status(502).json({error:'Voice generation or permanent audio saving failed. Check Google TTS and Firebase Storage configuration.'});
   }
 });
+// Turn a short idea into a detailed, provider-ready cinematic video prompt.
+app.post('/api/video/enhance-prompt', requireUser, userApiLimiter, expensiveUserLimiter, requireOpenAI, async (req,res) => {
+  try {
+    const {prompt,style='cinematic',orientation='portrait'}=req.body||{};
+    if(typeof prompt!=='string'||prompt.trim().length<8||prompt.length>3000) return res.status(400).json({error:'Prompt must be 8–3000 characters.'});
+    const out=await openai.chat.completions.create({
+      model:process.env.OPENAI_MODEL||'gpt-4o-mini',
+      temperature:0.65,
+      messages:[
+        {role:'system',content:'You are Deena Studio, an expert text-to-video prompt writer. Rewrite the user idea as one vivid, coherent, production-ready video prompt. Include subject, action, setting, lighting, camera movement, composition, mood and visual continuity. Keep it suitable for a single 5–8 second clip. Do not add dialogue, captions, logos, watermarks, extra characters or events not requested. Return only the final prompt, no explanation.'},
+        {role:'user',content:'Style: '+style+'\nOrientation: '+orientation+'\nIdea: '+prompt.trim()}
+      ]
+    });
+    const enhancedPrompt=out.choices?.[0]?.message?.content?.trim()||'';
+    if(!enhancedPrompt) return res.status(502).json({error:'AI could not improve this prompt.'});
+    await recordUsage(req.user.uid,{feature:'video-prompt',model:process.env.OPENAI_MODEL||'gpt-4o-mini',units:1,estimatedCostUsd:estimatedRates.script});
+    res.json({prompt:enhancedPrompt});
+  } catch(e) { res.status(502).json({error:'Prompt improvement failed. Please try again.'}); }
+});
 // Wan 2.2 text-to-video: one request creates a 5- or 8-second clip.
 // Submit is deliberately never retried automatically to avoid duplicate billed jobs.
 app.post('/api/video/generate', requireUser, userApiLimiter, expensiveUserLimiter, requireWaveSpeed, async (req,res) => {
