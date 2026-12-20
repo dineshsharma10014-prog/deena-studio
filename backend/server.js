@@ -198,6 +198,15 @@ app.get('/api/video/status/:id', requireUser, userApiLimiter, requireWaveSpeed, 
     res.json({id:data.id,status:data.status,outputs:data.outputs||[],error:data.error||null});
   } catch(e){res.status(502).json({error:'Video status check failed.'});}
 });
+app.get('/api/usage', requireUser, userApiLimiter, async (req,res) => {
+  if(!db)return res.status(503).json({error:'Usage tracking database is not configured.'});
+  try {
+    const snap=await db.collection('users').doc(req.user.uid).collection('usage').orderBy('createdAt','desc').limit(500).get();
+    const entries=snap.docs.map(d=>d.data());
+    const totals=entries.reduce((out,item)=>{const key=String(item.feature||'other');out[key]??={requests:0,units:0,estimatedCostUsd:0};out[key].requests++;out[key].units+=Number(item.units)||0;out[key].estimatedCostUsd+=Number(item.estimatedCostUsd)||0;return out;},{});
+    res.json({entries:entries.slice(0,100),totals,estimatedCostUsd:Object.values(totals).reduce((n,x)=>n+x.estimatedCostUsd,0),note:'Costs are estimates based on Render environment rates, not provider invoices.'});
+  } catch(error){firestoreError(res,error,'Read usage');}
+});
 app.get('/api/projects', requireUser, userApiLimiter, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
   try {
