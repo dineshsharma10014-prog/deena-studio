@@ -19,6 +19,7 @@
     "express-rate-limit": "^7.5.0",
     "firebase-admin": "^13.0.2",
     "helmet": "^8.0.0",
-    "openai": "^4.77.0"
+    "openai": "^4.77.0",
+    "razorpay": "^2.9.6"
   }
 }
