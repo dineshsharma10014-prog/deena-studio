@@ -12,8 +12,8 @@ googleRedirectReady.catch(error=>msg("authMessage",friendlyError(error)));
 observeAuth(async current=>{user=current;if(user)await loadVoiceOptions();$("authPanel").classList.toggle("hidden",!!user);$("workspace").classList.toggle("hidden",!user);$("logoutBtn").classList.toggle("hidden",!user);$("authState").textContent=user?(user.displayName||user.email):"Sign in required";if(user){await loadProjects();await loadUsage();await loadAdminDashboard();await loadWallet()}});
 async function token(){if(!user)throw Error("पहले login करें");return user.getIdToken()}
 async function loadWallet(){
- try{const data=await api("/api/wallet",undefined,"GET");$("walletPoints").textContent=Number(data.points||0).toLocaleString("en-IN")+" पॉइंट";$("videoCapacity").textContent="अधिकतम "+Math.floor(Number(data.points)||0)+" सेकंड";return data.points||0;}
- catch(e){$("walletPoints").textContent="उपलब्ध नहीं";$("walletCapacity")?.textContent;msg("walletMessage",friendlyError(e));return 0;}
+ try{const data=await api("/api/wallets",undefined,"GET");const points=Number(data.videoPoints||0);$("walletPoints").textContent=points.toLocaleString("en-IN")+" पॉइंट";$("videoCapacity").textContent="अधिकतम "+Math.floor(points)+" सेकंड";if($("designWalletMessage"))$("designWalletMessage").textContent="आपके बचे हुए Shopkeeper डिजाइन क्रेडिट: "+Number(data.designCredits||0);return points;}
+ catch(e){$("walletPoints").textContent="उपलब्ध नहीं";msg("walletMessage",friendlyError(e));if($("designWalletMessage"))$("designWalletMessage").textContent=friendlyError(e);return 0;}
 }
 $("checkVideoPoints").onclick=async()=>{
  const requestedSeconds=Number($("requestedVideoSeconds").value);
@@ -95,11 +95,34 @@ let activeVideoId="";
 $("videoBtn").onclick=async()=>{const prompt=$("videoPrompt").value.trim();if(prompt.length<8){msg("videoMessage","कम से कम 8 अक्षरों का सीन लिखें।");return}$("videoBtn").disabled=true;msg("videoMessage","वीडियो अनुरोध भेजा जा रहा है…");$("videoPlayer").classList.add("hidden");try{const job=await api("/api/video/generate",{prompt,duration:Number($("videoDuration").value),orientation:$("videoOrientation").value});activeVideoId=job.id;msg("videoMessage","टास्क बन गया। वीडियो तैयार होने तक स्थिति जाँची जाएगी…");await pollVideo(activeVideoId)}catch(e){msg("videoMessage",friendlyError(e))}finally{$("videoBtn").disabled=false}};
 async function pollVideo(id){for(let i=0;i<90;i++){await new Promise(r=>setTimeout(r,5000));const t=await token();const r=await fetch("/api/video/status/"+encodeURIComponent(id),{headers:{Authorization:"Bearer "+t}});const d=await r.json();if(!r.ok)throw Error(d.error||"Status check failed");if(d.status==="completed"&&d.outputs?.length){const videoUrl=typeof d.outputs[0]==="string"?d.outputs[0]:d.outputs[0].url;$("videoPlayer").src=videoUrl;$("videoPlayer").classList.remove("hidden");$("videoDownload").href=videoUrl;$("videoDownload").classList.remove("hidden");$("saveVideoBtn").classList.remove("hidden");msg("videoMessage","वीडियो तैयार है। डाउनलोड करें या प्रोजेक्ट में सेव करें।");return}if(["failed","cancelled","timeout","deleted"].includes(d.status))throw Error(d.error||"वीडियो जनरेशन असफल हुई।");msg("videoMessage","वीडियो प्रोसेस हो रहा है… ("+d.status+")")}msg("videoMessage","अभी भी प्रोसेस हो रहा है। बाद में फिर status जाँचें।")}
 
-// Video Creator Shop pack selection (payment activation is intentionally not implied).
-document.querySelectorAll(".video-select").forEach(button=>{button.addEventListener("click",()=>{const box=document.getElementById("videoPlanMessage");if(box)box.textContent="आपने "+button.dataset.plan+" पैक चुना है। इसमें "+Number(button.dataset.points||0).toLocaleString("en-IN")+" वीडियो पॉइंट मिलेंगे यानी अधिकतम उतने सेकंड वीडियो। सफल भुगतान के बाद ही पॉइंट सक्रिय होंगे; Payment Gateway और वास्तविक वॉलेट क्रेडिट अभी इंटीग्रेट होना बाकी है। अभी कोई भुगतान नहीं लिया गया है।";document.querySelectorAll(".video-select").forEach(b=>b.classList.remove("selected"));button.classList.add("selected");});});
-
-// Shopkeeper Studio plan selection (payment activation is intentionally not implied).
-document.querySelectorAll(".shop-select").forEach(button=>{button.addEventListener("click",()=>{const box=document.getElementById("shopPlanMessage");if(box)box.textContent="आपने "+button.dataset.plan+" चुना है। इस पैक में कुल "+(button.dataset.credits||"")+" डिजाइन क्रेडिट होंगे। AI पोस्टर, पैम्पलेट, मेन्यू या किसी भी उपलब्ध कैटेगरी में इस्तेमाल करें। सफल भुगतान के बाद ही क्रेडिट सक्रिय होंगे; Payment Gateway अभी इंटीग्रेट होना बाकी है। अभी कोई भुगतान नहीं लिया गया है।";document.querySelectorAll(".shop-select").forEach(b=>b.classList.remove("selected"));button.classList.add("selected");});});
+// Razorpay Checkout. The backend fixes all plan amounts and credits.
+let razorpayLoader=null;
+function loadRazorpay(){
+ if(window.Razorpay)return Promise.resolve();
+ if(!razorpayLoader)razorpayLoader=new Promise((resolve,reject)=>{const s=document.createElement("script");s.src="https://checkout.razorpay.com/v1/checkout.js";s.onload=resolve;s.onerror=()=>reject(Error("Razorpay Checkout लोड नहीं हो पाया।"));document.head.appendChild(s)});
+ return razorpayLoader;
+}
+async function buyPlan(button,messageId){
+ const planId=button.dataset.planId;if(!planId)throw Error("Plan configuration missing.");
+ button.disabled=true;msg(messageId,"सुरक्षित भुगतान विंडो तैयार हो रही है…");
+ try{
+  await loadRazorpay();
+  const order=await api("/api/payments/order",{planId});
+  const checkout=new window.Razorpay({key:order.keyId,amount:order.amount,currency:order.currency, name:"Deena Studio",description:order.planName,order_id:order.orderId,prefill:{email:user?.email||""},theme:{color:"#5141A5"},
+   handler:async response=>{
+    msg(messageId,"भुगतान सत्यापित किया जा रहा है…");
+    try{const result=await api("/api/payments/verify",response);msg(messageId,result.message||"भुगतान सत्यापित हुआ।");await loadWallet();}
+    catch(error){msg(messageId,"भुगतान हो गया हो सकता है, लेकिन सत्यापन पूरा नहीं हुआ। दोबारा लॉगिन करके सहायता से संपर्क करें। "+friendlyError(error));}
+   },
+   modal:{ondismiss:()=>msg(messageId,"भुगतान विंडो बंद हुई। कोई क्रेडिट तब तक नहीं जुड़ेंगे जब तक भुगतान सत्यापित न हो।")}
+  });
+  checkout.on("payment.failed",response=>msg(messageId,"भुगतान असफल: "+(response.error?.description||"कृपया दोबारा प्रयास करें।")));
+  checkout.open();
+ }catch(error){msg(messageId,friendlyError(error));}
+ finally{button.disabled=false;}
+}
+document.querySelectorAll(".video-select").forEach(button=>button.addEventListener("click",()=>buyPlan(button,"videoPlanMessage")));
+document.querySelectorAll(".shop-select").forEach(button=>button.addEventListener("click",()=>buyPlan(button,"shopPlanMessage")));
 
 /* Ready Template Editor: exact text preview and browser PDF export. */
 const templateFields=["templateBrand","templateHeadline","templateBody","templateOffer","templateContact","templateAddress"];
