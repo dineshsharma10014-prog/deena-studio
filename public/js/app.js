@@ -42,6 +42,29 @@ async function pollVideo(id){for(let i=0;i<90;i++){await new Promise(r=>setTimeo
 // Shopkeeper Studio plan selection (payment activation is intentionally not implied).
 document.querySelectorAll(".shop-select").forEach(button=>{button.addEventListener("click",()=>{const box=document.getElementById("shopPlanMessage");if(box)box.textContent="आपने "+button.dataset.plan+" चुना है। ऑनलाइन भुगतान और सब्सक्रिप्शन/क्रेडिट सक्रिय करने की सुविधा अभी सेटअप होना बाकी है; अभी कोई भुगतान नहीं लिया गया है।";document.querySelectorAll(".shop-select").forEach(b=>b.classList.remove("selected"));button.classList.add("selected");});});
 
+/* Ready Template Editor: exact text preview and browser PDF export. */
+const templateFields=["templateBrand","templateHeadline","templateBody","templateOffer","templateContact","templateAddress"];
+function updateTemplatePreview(){
+ const pairs=[["previewBrand","templateBrand","आपकी दुकान का नाम"],["previewHeadline","templateHeadline","आपका मुख्य शीर्षक"],["previewBody","templateBody","आपके प्रोडक्ट और सेवाओं का विवरण यहाँ दिखाई देगा।"],["previewOffer","templateOffer","आपका ऑफर"],["previewContact","templateContact","फोन / WhatsApp"],["previewAddress","templateAddress","दुकान का पता"]];
+ pairs.forEach(([target,source,fallback])=>{const value=$(source).value.trim();$(target).textContent=value||fallback;});
+ $("templatePreview").className="template-preview template-"+$("templateStyle").value;
+}
+templateFields.forEach(id=>$(id).addEventListener("input",updateTemplatePreview));
+$("templateStyle").addEventListener("change",updateTemplatePreview);
+$("templatePrint").onclick=()=>{
+ updateTemplatePreview();
+ const preview=$("templatePreview").outerHTML;
+ const w=window.open("","_blank","noopener,noreferrer");
+ if(!w){msg("shopPlanMessage","PDF विंडो ब्लॉक हो गई। Browser में pop-ups अनुमति दें।");return;}
+ w.document.write("<!doctype html><html lang='hi'><meta charset='utf-8'><title>Deena Studio Pamphlet</title><style>@page{size:A4;margin:14mm}body{font-family:Arial,'Noto Sans Devanagari',sans-serif;margin:0;color:#27324a}.template-preview{box-sizing:border-box;min-height:260mm;padding:22mm 16mm;text-align:center;border:5px solid #5141a5;background:#fff}.template-preview h2{font-size:34px}.template-preview h3{font-size:25px}.template-preview p{white-space:pre-wrap;line-height:1.65;font-size:18px}.template-preview strong{display:block;font-size:27px;margin:22px;color:#9a762d}.template-preview small{display:block;margin-top:24px;font-size:15px}.template-sale{border-color:#b98c35;background:#fffaf0}.template-menu{border-style:double;border-color:#5141a5}@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style><body>"+preview+"</body></html>");
+ w.document.close();w.focus();setTimeout(()=>w.print(),400);
+};
+$("templateSave").onclick=async()=>{
+ const name=$("templateBrand").value.trim()||"Digital Pamphlet";
+ const content=[""+$("templateHeadline").value.trim(),$("templateBody").value.trim(),"Offer: "+$("templateOffer").value.trim(),"Contact: "+$("templateContact").value.trim(),"Address: "+$("templateAddress").value.trim()].filter(Boolean).join("\\n");
+ try{await api("/api/projects",{name,type:"pamphlet",prompt:$("templateStyle").value,script:content,status:"draft"});msg("shopPlanMessage","Template Project में सेव हो गया।");await loadProjects();}catch(e){msg("shopPlanMessage",friendlyError(e));}
+};
+$("posterScript").addEventListener("change",()=>{if(!$("templateBody").value.trim()){$("templateBody").value=$("posterScript").value;updateTemplatePreview();}});
 /* Script-to-poster generation in Shopkeeper Studio */
 $("posterGenerate").onclick=async()=>{
  const script=$("posterScript").value.trim();
