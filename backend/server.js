@@ -63,12 +63,12 @@ app.post('/api/video/generate', requireUser, requireWaveSpeed, async (req,res) =
     const {prompt, duration=5, orientation='portrait'}=req.body||{};
     if(typeof prompt!=='string'||prompt.trim().length<8||prompt.length>5000) return res.status(400).json({error:'Video prompt must be 8–5000 characters.'});
     if(![5,8].includes(Number(duration))) return res.status(400).json({error:'Wan 2.2 currently supports 5 or 8 seconds per clip.'});
-    const response=await fetch('https://api.wavespeed.ai/api/v3/wavespeed-ai/wan-2.2/t2v-720p',{method:'POST',headers:{Authorization:`Bearer ${process.env.WAVESPEED_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({prompt:prompt.trim(),size:orientation==='landscape'?'1280*720':'720*1280',duration:Number(duration)})});
+    const response=await fetch('https://api.wavespeed.ai/api/v3/wavespeed-ai/wan-2.2/t2v-720p-ultra-fast',{method:'POST',headers:{Authorization:`Bearer ${process.env.WAVESPEED_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({prompt:prompt.trim(),size:orientation==='landscape'?'1280*720':'720*1280',duration:Number(duration)})});
     const payload=await response.json();
     if(!response.ok) return res.status(502).json({error:payload.message||'WaveSpeedAI rejected the video request.'});
     const data=payload.data||payload;
     if(!data.id) return res.status(502).json({error:'Video provider did not return a task ID.'});
-    if(db) await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(String(data.id)).set({prompt:prompt.trim(),status:data.status||'created',createdAt:admin.firestore.FieldValue.serverTimestamp(),model:'wavespeed-ai/wan-2.2/t2v-720p'});
+    if(db) await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(String(data.id)).set({prompt:prompt.trim(),status:data.status||'created',createdAt:admin.firestore.FieldValue.serverTimestamp(),model:'wavespeed-ai/wan-2.2/t2v-720p-ultra-fast'});
     res.status(202).json({id:data.id,status:data.status||'created',model:'Wan 2.2 T2V 720p'});
   } catch(e) { res.status(502).json({error:'Video request could not be submitted.'}); }
 });
