@@ -1,8 +1,14 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // Storage uploads are not yet exposed in the app. Keep client access
-    // disabled until a validated upload/download flow is implemented.
+    // Audio files are created only by the authenticated backend using Firebase Admin SDK.
+    // Signed download-token URLs are used by the app for playback; direct client uploads remain disabled.
+    match /users/{uid}/audio/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // No public uploads, cross-user access, or arbitrary object access.
     match /{allPaths=**} {
       allow read, write: if false;
     }
