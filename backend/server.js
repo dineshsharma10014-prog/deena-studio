@@ -29,13 +29,21 @@ app.use(cors({
   credentials: true
 }));
 app.use(express.json({ limit: '2mb' }));
-app.use('/api/', rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }));
+app.use('/api/', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false, message:{error:'Too many requests from this network. Please wait and retry.'} }));
 
 let db = null;
+let firebaseAdminReady = false;
 if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-  const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-  if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(serviceAccount), ...(process.env.FIREBASE_STORAGE_BUCKET ? { storageBucket: process.env.FIREBASE_STORAGE_BUCKET } : {}) });
-  db = admin.firestore();
+  try {
+    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    if (!serviceAccount.project_id || !serviceAccount.client_email || !serviceAccount.private_key) throw new Error('Service account JSON is missing project_id, client_email, or private_key.');
+    if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(serviceAccount), ...(process.env.FIREBASE_STORAGE_BUCKET ? { storageBucket: process.env.FIREBASE_STORAGE_BUCKET } : {}) });
+    db = admin.firestore();
+    firebaseAdminReady = true;
+  } catch (error) {
+    console.error('Firebase Admin initialization failed. Database features are disabled:', error.message);
+    db = null;
+  }
 }
 const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
 // Support either Render's JSON secret or Application Default Credentials.
@@ -53,7 +61,35 @@ try {
   tts = null;
 }
 
-async function requireUser(req, res, next) {
+
+// Authenticated per-user limits: a noisy account cannot consume the entire shared quota.
+const userApiLimiter = rateLimit({windowMs:60_000,limit:60,standardHeaders:true,legacyHeaders:false,keyGenerator:req=>req.user.uid,message:{error:'आपकी API request सीमा पूरी हो गई है। एक मिनट बाद कोशिश करें।'}});
+const expensiveUserLimiter = rateLimit({windowMs:60_000,limit:8,standardHeaders:true,legacyHeaders:false,keyGenerator:req=>req.user.uid,message:{error:'AI generation की आपकी प्रति-मिनट सीमा पूरी हो गई है। थोड़ी देर बाद कोशिश करें।'}});
+function firestoreError(res,error,operation='Firestore operation') {
+  const code=String(error?.code||'');
+  console.error(operation+' failed:',code,error?.message||error);
+  if(code==='7'||code==='permission-denied') return res.status(403).json({error:'Firebase permission denied. Firestore Rules और service account access जाँचें.'});
+  if(code==='5'||code==='not-found') return res.status(404).json({error:'माँगा गया Firebase रिकॉर्ड नहीं मिला।'});
+  if(code==='6'||code==='already-exists') return res.status(409).json({error:'यह रिकॉर्ड पहले से मौजूद है।'});
+  if(code==='8'||code==='resource-exhausted') return res.status(429).json({error:'Firebase quota पूरी हो गई है। कुछ देर बाद प्रयास करें।'});
+  if(code==='14'||code==='unavailable'||code==='deadline-exceeded') return res.status(503).json({error:'Firebase अभी उपलब्ध नहीं है। कुछ देर बाद दोबारा प्रयास करें।'});
+  if(code==='16'||code==='unauthenticated') return res.status(401).json({error:'Firebase authentication असफल हुई। दोबारा Login करें।'});
+  return res.status(500).json({error:'Firebase में काम पूरा नहीं हो सका। कृपया बाद में कोशिश करें।'});
+}
+async function recordUsage(uid,{feature,model='',units=1,estimatedCostUsd=0,status='success',metadata={}}) {
+  if(!db)return;
+  await db.collection('users').doc(uid).collection('usage').add({
+    feature,model,units,estimatedCostUsd:Number(estimatedCostUsd)||0,status,
+    metadata,createdAt:admin.firestore.FieldValue.serverTimestamp()
+  });
+}
+const estimatedRates = {
+ script:Number(process.env.EST_COST_SCRIPT_USD||0),
+ poster:Number(process.env.EST_COST_POSTER_USD||0),
+ voicePer1000Chars:Number(process.env.EST_COST_VOICE_PER_1000_CHARS_USD||0),
+ videoPerClip:Number(process.env.EST_COST_VIDEO_PER_CLIP_USD||0)
+};
+\nasync function requireUser(req, res, next) {
   try {
     const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token || !admin.apps.length) return res.status(401).json({ error: 'Firebase sign-in required' });
@@ -64,18 +100,18 @@ async function requireUser(req, res, next) {
 function requireOpenAI(req,res,next) { if (!openai) return res.status(503).json({error:'AI script service is not configured'}); next(); }
 function requireWaveSpeed(req,res,next) { if (!process.env.WAVESPEED_API_KEY) return res.status(503).json({error:'Video generation is not configured. Add WAVESPEED_API_KEY in hosting secrets.'}); next(); }
 
-app.get('/health', (_req,res) => res.json({ ok:true, service:'Deena Studio API', firebase:!!db, scriptAI:!!openai, voiceAI:!!tts, videoAI:!!process.env.WAVESPEED_API_KEY }));
-app.post('/api/script/generate', requireUser, requireOpenAI, async (req,res) => {
+app.get('/health', (_req,res) => res.status(db&&openai?200:200).json({ ok:true, service:'Deena Studio API', firebase:!!db, firebaseAdminReady, scriptAI:!!openai, voiceAI:!!tts, videoAI:!!process.env.WAVESPEED_API_KEY, uptimeSeconds:Math.floor(process.uptime()), timestamp:new Date().toISOString() }));
+app.post('/api/script/generate', requireUser, userApiLimiter, expensiveUserLimiter, requireOpenAI, async (req,res) => {
   try {
     const { prompt, language='Hindi', style='cinematic', duration='60 seconds' } = req.body || {};
     if (typeof prompt !== 'string' || prompt.trim().length < 5 || prompt.length > 12000) return res.status(400).json({error:'Please provide a script idea between 5 and 12000 characters'});
     const out = await openai.chat.completions.create({model:process.env.OPENAI_MODEL || 'gpt-4o-mini',messages:[{role:'system',content:'You are Deena Studio scriptwriter. Create original, production-ready video scripts with scene-by-scene visuals, narration and shot prompts. Do not claim to render video.'},{role:'user',content:`Language: ${language}\nStyle: ${style}\nTarget duration: ${duration}\nIdea: ${prompt}`}],temperature:0.7});
     const script = out.choices?.[0]?.message?.content || '';
-    res.json({script});
+    await recordUsage(req.user.uid,{feature:'script',model:process.env.OPENAI_MODEL||'gpt-4o-mini',units:1,estimatedCostUsd:estimatedRates.script});\n    res.json({script});
   } catch(e) { res.status(502).json({error:'Script generation failed',detail:process.env.NODE_ENV==='development'?e.message:undefined}); }
 });
 // Generate a shopkeeper poster directly from the user's script using OpenAI Images.
-app.post('/api/poster/generate', requireUser, requireOpenAI, async (req,res) => {
+app.post('/api/poster/generate', requireUser, userApiLimiter, expensiveUserLimiter, requireOpenAI, async (req,res) => {
   try {
     const {script,language='Hindi',style='premium modern',size='1024x1024'}=req.body||{};
     if(typeof script!=='string'||script.trim().length<8||script.length>5000) return res.status(400).json({error:'Poster script must be 8–5000 characters.'});
@@ -84,13 +120,13 @@ app.post('/api/poster/generate', requireUser, requireOpenAI, async (req,res) => 
     const result=await openai.images.generate({model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1',prompt,size,quality:'medium',n:1});
     const imageData=result.data?.[0]?.b64_json;
     if(!imageData) return res.status(502).json({error:'Image provider did not return a poster image.'});
-    res.json({imageBase64:imageData,mimeType:'image/png'});
+    await recordUsage(req.user.uid,{feature:'poster',model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1',units:1,estimatedCostUsd:estimatedRates.poster});\n    res.json({imageBase64:imageData,mimeType:'image/png'});
   } catch(e) {
     res.status(502).json({error:'AI poster generation failed. Check OpenAI image API access and billing.',detail:process.env.NODE_ENV==='development'?e.message:undefined});
   }
 });
 const supportedVoiceLanguages = new Set(['hi-IN','en-IN','pa-IN','bn-IN','ta-IN','te-IN','mr-IN','gu-IN']);
-app.get('/api/voice/voices', requireUser, async (req,res) => {
+app.get('/api/voice/voices', requireUser, userApiLimiter, async (req,res) => {
   if (!tts) return res.status(503).json({error:'Voice service is not configured. Check Google Cloud credentials.'});
   const languageCode=String(req.query.languageCode||'');
   if(!supportedVoiceLanguages.has(languageCode)) return res.status(400).json({error:'Unsupported language.'});
@@ -100,7 +136,7 @@ app.get('/api/voice/voices', requireUser, async (req,res) => {
     res.json({voices});
   } catch { res.status(502).json({error:'Could not load voices for this language.'}); }
 });
-app.post('/api/voice/synthesize', requireUser, async (req,res) => {
+app.post('/api/voice/synthesize', requireUser, userApiLimiter, expensiveUserLimiter, async (req,res) => {
   if (!tts) return res.status(503).json({error:'Voice service is not configured. Check Google Cloud credentials.'});
   if (!db || !process.env.FIREBASE_STORAGE_BUCKET) return res.status(503).json({error:'Permanent audio storage is not configured. Set FIREBASE_STORAGE_BUCKET in Render and enable Firebase Storage.'});
   try {
@@ -124,7 +160,7 @@ app.post('/api/voice/synthesize', requireUser, async (req,res) => {
       audioUrl,voiceName,languageCode,status:'completed',
       createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()
     });
-    res.status(201).json({projectId:project.id,audioUrl,mimeType:'audio/mpeg',voiceName,languageCode});
+    await recordUsage(req.user.uid,{feature:'voice',model:voiceName,units:text.trim().length,estimatedCostUsd:(text.trim().length/1000)*estimatedRates.voicePer1000Chars});\n    res.status(201).json({projectId:project.id,audioUrl,mimeType:'audio/mpeg',voiceName,languageCode});
   } catch(e) {
     console.error('Voice synthesis/storage failed:',e.message);
     res.status(502).json({error:'Voice generation or permanent audio saving failed. Check Google TTS and Firebase Storage configuration.'});
@@ -132,7 +168,7 @@ app.post('/api/voice/synthesize', requireUser, async (req,res) => {
 });
 // Wan 2.2 text-to-video: one request creates a 5- or 8-second clip.
 // Submit is deliberately never retried automatically to avoid duplicate billed jobs.
-app.post('/api/video/generate', requireUser, requireWaveSpeed, async (req,res) => {
+app.post('/api/video/generate', requireUser, userApiLimiter, expensiveUserLimiter, requireWaveSpeed, async (req,res) => {
   if (!db) return res.status(503).json({error:'Video task storage is not configured. Configure Firebase before generating videos.'});
   try {
     const {prompt, duration=5, orientation='portrait'}=req.body||{};
@@ -144,10 +180,10 @@ app.post('/api/video/generate', requireUser, requireWaveSpeed, async (req,res) =
     const data=payload.data||payload;
     if(!data.id) return res.status(502).json({error:'Video provider did not return a task ID.'});
     if(db) await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(String(data.id)).set({prompt:prompt.trim(),status:data.status||'created',createdAt:admin.firestore.FieldValue.serverTimestamp(),model:'wavespeed-ai/wan-2.2/t2v-720p-ultra-fast'});
-    res.status(202).json({id:data.id,status:data.status||'created',model:'Wan 2.2 T2V 720p'});
+    await recordUsage(req.user.uid,{feature:'video',model:'wavespeed-ai/wan-2.2/t2v-720p-ultra-fast',units:Number(duration),estimatedCostUsd:estimatedRates.videoPerClip,status:'submitted'});\n    res.status(202).json({id:data.id,status:data.status||'created',model:'Wan 2.2 T2V 720p'});
   } catch(e) { res.status(502).json({error:'Video request could not be submitted.'}); }
 });
-app.get('/api/video/status/:id', requireUser, requireWaveSpeed, async (req,res) => {
+app.get('/api/video/status/:id', requireUser, userApiLimiter, requireWaveSpeed, async (req,res) => {
   if (!db) return res.status(503).json({error:'Video task ownership storage is not configured.'});
   try {
     const id=String(req.params.id||'');
@@ -162,14 +198,14 @@ app.get('/api/video/status/:id', requireUser, requireWaveSpeed, async (req,res) 
     res.json({id:data.id,status:data.status,outputs:data.outputs||[],error:data.error||null});
   } catch(e){res.status(502).json({error:'Video status check failed.'});}
 });
-app.get('/api/projects', requireUser, async (req,res) => {
+app.get('/api/projects', requireUser, userApiLimiter, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
   try {
     const snap=await db.collection('users').doc(req.user.uid).collection('projects').orderBy('createdAt','desc').limit(100).get();
     res.json({projects:snap.docs.map(d=>({id:d.id,...d.data()}))});
-  } catch { res.status(500).json({error:'Could not load projects.'}); }
+  } catch (error) { firestoreError(res,error,'List projects'); }
 });
-app.post('/api/projects', requireUser, async (req,res) => {
+app.post('/api/projects', requireUser, userApiLimiter, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
   try {
     const {name='',type='video',prompt='',script='',videoUrl='',status='draft'}=req.body||{};
@@ -181,9 +217,9 @@ app.post('/api/projects', requireUser, async (req,res) => {
       updatedAt:admin.firestore.FieldValue.serverTimestamp()
     });
     res.status(201).json({id:ref.id});
-  } catch { res.status(500).json({error:'Could not save project.'}); }
+  } catch (error) { firestoreError(res,error,'Save project'); }
 });
-app.put('/api/projects/:id', requireUser, async (req,res) => {
+app.put('/api/projects/:id', requireUser, userApiLimiter, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
   const id=String(req.params.id||'');
   if(!/^[A-Za-z0-9_-]{8,160}$/.test(id)) return res.status(400).json({error:'Invalid project ID.'});
@@ -197,9 +233,9 @@ app.put('/api/projects/:id', requireUser, async (req,res) => {
     const ref=db.collection('users').doc(req.user.uid).collection('projects').doc(id);
     const doc=await ref.get(); if(!doc.exists)return res.status(404).json({error:'Project not found.'});
     await ref.update(patch); res.json({ok:true});
-  } catch { res.status(500).json({error:'Could not update project.'}); }
+  } catch (error) { firestoreError(res,error,'Update project'); }
 });
-app.delete('/api/projects/:id', requireUser, async (req,res) => {
+app.delete('/api/projects/:id', requireUser, userApiLimiter, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
   const id=String(req.params.id||'');
   if(!/^[A-Za-z0-9_-]{8,160}$/.test(id)) return res.status(400).json({error:'Invalid project ID.'});
@@ -207,7 +243,7 @@ app.delete('/api/projects/:id', requireUser, async (req,res) => {
     const ref=db.collection('users').doc(req.user.uid).collection('projects').doc(id);
     const doc=await ref.get(); if(!doc.exists)return res.status(404).json({error:'Project not found.'});
     await ref.delete(); res.json({ok:true});
-  } catch { res.status(500).json({error:'Could not delete project.'}); }
+  } catch (error) { firestoreError(res,error,'Delete project'); }
 });
 app.use(express.static(path.join(__dirname,'..','public')));
 app.get('*',(req,res,next)=>{if(req.path.startsWith('/api/'))return next();res.sendFile(path.join(__dirname,'..','public','index.html'));});
