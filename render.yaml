@@ -26,5 +26,11 @@ services:
         value: gpt-image-1
       - key: WAVESPEED_API_KEY
         sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
       - key: GOOGLE_APPLICATION_CREDENTIALS_JSON
         sync: false
