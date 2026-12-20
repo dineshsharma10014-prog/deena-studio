@@ -1,14 +1,40 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    match /users/{userId} {
-      allow read, create, update: if signedIn() && request.auth.uid == userId;
-      allow delete: if false;
-      match /projects/{projectId} {
-        allow read, write: if signedIn() && request.auth.uid == userId;
-      }
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
     }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['email', 'name', 'role', 'createdAt'])
+        && request.resource.data.role == 'user';
+      // Users cannot grant themselves admin or change server-managed fields.
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'email']);
+      allow delete: if false;
+
+      match /projects/{projectId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && request.resource.data.keys().hasOnly([
+            'name', 'type', 'prompt', 'script', 'videoUrl', 'status', 'createdAt'
+          ]);
+        allow update: if isOwner(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'type', 'prompt', 'script', 'videoUrl', 'status'
+          ]);
+        allow delete: if isOwner(uid);
+      }
+
+      // Backend-only records. Firebase Admin SDK bypasses these client rules.
+      match /videoJobs/{jobId} { allow read, write: if false; }
+      match /wallet/{document=**} { allow read, write: if false; }
+      match /subscriptions/{document=**} { allow read, write: if false; }
+      match /payments/{document=**} { allow read, write: if false; }
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }
