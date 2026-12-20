@@ -316,6 +316,23 @@ app.post('/api/design/consume',requireUser,userApiLimiter,async(req,res)=>{
   }catch(error){if(error.message==='NOT_ENOUGH_DESIGN_CREDITS')return res.status(402).json({error:'आपके डिजाइन क्रेडिट समाप्त हो गए हैं। पहले Shopkeeper पैक खरीदें।'});firestoreError(res,error,'Consume design credit');}
 });
 
+app.post('/api/design/refund',requireUser,userApiLimiter,async(req,res)=>{
+  try{
+    if(!db)return res.status(503).json({error:'Design wallet database is not configured.'});
+    const requestId=String(req.body?.requestId||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,100);
+    if(!requestId)return res.status(400).json({error:'A unique request ID is required.'});
+    const userRef=db.collection('users').doc(req.user.uid),walletRef=userRef.collection('wallets').doc('design');
+    const debitRef=userRef.collection('walletLedger').doc('design_'+requestId),refundRef=userRef.collection('walletLedger').doc('refund_'+requestId);
+    await db.runTransaction(async tx=>{
+      const [debit,refund,wallet]=await Promise.all([tx.get(debitRef),tx.get(refundRef),tx.get(walletRef)]);
+      if(refund.exists)return;
+      if(!debit.exists||debit.data()?.type!=='usage')throw new Error('DESIGN_DEBIT_NOT_FOUND');
+      tx.set(walletRef,{credits:Math.max(0,Number(wallet.data()?.credits)||0)+1,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+      tx.create(refundRef,{type:'refund',wallet:'design',amount:1,requestId,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    });
+    res.json({ok:true});
+  }catch(error){if(error.message==='DESIGN_DEBIT_NOT_FOUND')return res.status(409).json({error:'इस डिजाइन का डेबिट रिकॉर्ड नहीं मिला।'});firestoreError(res,error,'Refund design credit');}
+});
 app.get('/api/wallet', requireUser, userApiLimiter, async (req,res) => {
   if(!db)return res.status(503).json({error:'Wallet database is not configured.'});
   try{
