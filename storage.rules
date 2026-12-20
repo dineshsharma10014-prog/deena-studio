@@ -8,6 +8,15 @@ service firebase.storage {
       allow write: if false;
     }
 
+    match /users/{uid}/videos/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    match /users/{uid}/posters/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
     // No public uploads, cross-user access, or arbitrary object access.
     match /{allPaths=**} {
       allow read, write: if false;
