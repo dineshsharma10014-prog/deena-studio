@@ -28,7 +28,7 @@ const tts = new textToSpeech.TextToSpeechClient();
 
 async function requireUser(req, res, next) {
   try {
-    const token = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token || !admin.apps.length) return res.status(401).json({ error: 'Firebase sign-in required' });
     req.user = await admin.auth().verifyIdToken(token);
     next();
@@ -96,6 +96,7 @@ app.get('/api/video/status/:id', requireUser, requireWaveSpeed, async (req,res) 
     const payload=await response.json();
     if(!response.ok)return res.status(502).json({error:'Could not retrieve video status.'});
     const data=payload.data||payload;
+    if(db && data.status){await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(id).set({status:data.status,outputs:data.outputs||[],error:data.error||null,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});}
     res.json({id:data.id,status:data.status,outputs:data.outputs||[],error:data.error||null});
   } catch(e){res.status(502).json({error:'Video status check failed.'});}
 });
@@ -106,8 +107,8 @@ app.get('/api/projects', requireUser, async (req,res) => {
 });
 app.post('/api/projects', requireUser, async (req,res) => {
   if (!db) return res.status(503).json({error:'Firebase database is not configured'});
-  const {name='',type='video',prompt=''}=req.body || {};
-  const ref=await db.collection('users').doc(req.user.uid).collection('projects').add({name:String(name).slice(0,120),type:String(type).slice(0,40),prompt:String(prompt).slice(0,12000),status:'draft',createdAt:admin.firestore.FieldValue.serverTimestamp()});
+  const {name='',type='video',prompt='',videoUrl='',status='draft'}=req.body || {};
+  const ref=await db.collection('users').doc(req.user.uid).collection('projects').add({name:String(name).slice(0,120),type:String(type).slice(0,40),prompt:String(prompt).slice(0,12000),videoUrl:typeof videoUrl==='string'&&/^https:\/\//i.test(videoUrl)?videoUrl:'',status:String(status).slice(0,40),createdAt:admin.firestore.FieldValue.serverTimestamp()});
   res.status(201).json({id:ref.id});
 });
 app.use(express.static(path.join(__dirname,'..','public')));
