@@ -48,6 +48,21 @@ app.post('/api/script/generate', requireUser, requireOpenAI, async (req,res) => 
     res.json({script});
   } catch(e) { res.status(502).json({error:'Script generation failed',detail:process.env.NODE_ENV==='development'?e.message:undefined}); }
 });
+// Generate a shopkeeper poster directly from the user's script using OpenAI Images.
+app.post('/api/poster/generate', requireUser, requireOpenAI, async (req,res) => {
+  try {
+    const {script,language='Hindi',style='premium modern',size='1024x1024'}=req.body||{};
+    if(typeof script!=='string'||script.trim().length<8||script.length>5000) return res.status(400).json({error:'Poster script must be 8–5000 characters.'});
+    if(!['1024x1024','1024x1536','1536x1024'].includes(size)) return res.status(400).json({error:'Unsupported poster size.'});
+    const prompt = `Create a polished, professional, print-quality advertising poster for an Indian local shop or small business. Design style: ${style}. Poster language: ${language}. Use the supplied script as the exact content brief. Extract a short prominent headline, key offer or message, and a clear call to action. Preserve names, prices, dates, addresses and phone numbers exactly as supplied; never invent contact details, claims, prices or offers. Use a strong visual hierarchy, legible typography, attractive relevant imagery, balanced spacing and a premium commercial layout. Avoid mockups, watermarks, extra logos and unnecessary text. User's complete script: ${script.trim()}`;
+    const result=await openai.images.generate({model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1',prompt,size,quality:'medium',n:1});
+    const imageData=result.data?.[0]?.b64_json;
+    if(!imageData) return res.status(502).json({error:'Image provider did not return a poster image.'});
+    res.json({imageBase64:imageData,mimeType:'image/png'});
+  } catch(e) {
+    res.status(502).json({error:'AI poster generation failed. Check OpenAI image API access and billing.',detail:process.env.NODE_ENV==='development'?e.message:undefined});
+  }
+});
 app.post('/api/voice/synthesize', requireUser, async (req,res) => {
   try {
     const {text, languageCode='hi-IN', voiceName='hi-IN-Neural2-A'} = req.body || {};
