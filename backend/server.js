@@ -133,8 +133,14 @@ app.post('/api/poster/generate', requireUser, userApiLimiter, expensiveUserLimit
     const result=await openai.images.generate({model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1',prompt,size,quality:'medium',n:1});
     const imageData=result.data?.[0]?.b64_json;
     if(!imageData) return res.status(502).json({error:'Image provider did not return a poster image.'});
+    if(!db||!process.env.FIREBASE_STORAGE_BUCKET)return res.status(503).json({error:'Permanent poster storage is not configured.'});
+    const imageBuffer=Buffer.from(imageData,'base64'),bucket=admin.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET),id=randomUUID(),token=randomUUID();
+    const objectPath='users/'+req.user.uid+'/posters/'+id+'.png',file=bucket.file(objectPath);
+    await file.save(imageBuffer,{metadata:{contentType:'image/png',metadata:{firebaseStorageDownloadTokens:token,ownerUid:req.user.uid}}});
+    const imageUrl='https://firebasestorage.googleapis.com/v0/b/'+bucket.name+'/o/'+encodeURIComponent(objectPath)+'?alt=media&token='+token;
+    const project=await db.collection('users').doc(req.user.uid).collection('projects').add({name:'AI Poster '+new Date().toLocaleDateString('en-IN'),type:'poster',prompt:script.trim(),imageUrl,status:'completed',createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()});
     await recordUsage(req.user.uid,{feature:'poster',model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1',units:1,estimatedCostUsd:estimatedRates.poster});
-    res.json({imageBase64:imageData,mimeType:'image/png'});
+    res.json({imageUrl,projectId:project.id,mimeType:'image/png'});
   } catch(e) {
     res.status(502).json({error:'AI poster generation failed. Check OpenAI image API access and billing.',detail:process.env.NODE_ENV==='development'?e.message:undefined});
   }
