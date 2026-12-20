@@ -514,6 +514,65 @@ app.get('/api/video/jobs/:id',requireUser,userApiLimiter,async(req,res)=>{
  }catch(error){firestoreError(res,error,'Read video job');}
 });
 
+
+/* Manual admin controls are intentionally separate from payment processing.
+   Only UIDs listed in ADMIN_UIDS can grant credits or activate a complimentary subscription. */
+app.get('/api/subscription/me', requireUser, userApiLimiter, async (req,res) => {
+  if(!db)return res.status(503).json({error:'Subscription database is not configured.'});
+  try{
+    const snap=await db.collection('users').doc(req.user.uid).collection('subscriptions').orderBy('createdAt','desc').limit(50).get();
+    const now=Date.now();
+    const subscriptions=snap.docs.map(d=>{
+      const x=d.data(),end=x.endsAt?.toDate?.()?.toISOString?.()||null;
+      return {id:d.id,planName:x.planName||'Subscription',status:x.status||'unknown',startsAt:x.startsAt?.toDate?.()?.toISOString?.()||null,endsAt:end,active:x.status==='active'&&(!end||new Date(end).getTime()>now),source:x.source||'unknown'};
+    });
+    res.json({subscriptions,activeSubscription:subscriptions.find(x=>x.active)||null});
+  }catch(error){firestoreError(res,error,'Read user subscriptions');}
+});
+app.post('/api/admin/wallet-adjust', requireUser, userApiLimiter, requireAdmin, async (req,res) => {
+  if(!db)return res.status(503).json({error:'Firebase database is not configured.'});
+  try{
+    const uid=String(req.body?.uid||'').trim(),wallet=String(req.body?.wallet||''),amount=Number(req.body?.amount),reason=String(req.body?.reason||'').trim().slice(0,240);
+    if(!/^[A-Za-z0-9_-]{10,128}$/.test(uid))return res.status(400).json({error:'Valid Firebase user UID is required.'});
+    if(!['video','design'].includes(wallet))return res.status(400).json({error:'Wallet must be video or design.'});
+    if(!Number.isSafeInteger(amount)||amount===0||Math.abs(amount)>100000)return res.status(400).json({error:'Amount must be a non-zero whole number up to 100000.'});
+    if(!reason)return res.status(400).json({error:'Please enter an audit reason.'});
+    const userRef=db.collection('users').doc(uid),walletRef=userRef.collection('wallets').doc(wallet),ledgerRef=userRef.collection('walletLedger').doc('admin_'+randomUUID());
+    let balance=0;
+    await db.runTransaction(async tx=>{
+      const snap=await tx.get(walletRef),data=snap.data()||{},field=wallet==='video'?'points':'credits';
+      balance=Math.max(0,Number(data[field])||0)+amount;
+      if(balance<0)throw new Error('WALLET_BALANCE_CANNOT_BE_NEGATIVE');
+      tx.set(walletRef,{[field]:balance,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+      tx.create(ledgerRef,{type:amount>0?'admin_grant':'admin_adjustment',wallet,amount,reason,adminUid:req.user.uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    });
+    await db.collection('adminAudit').add({action:'wallet_adjust',targetUid:uid,wallet,amount,reason,adminUid:req.user.uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    res.json({ok:true,uid,wallet,balance});
+  }catch(error){if(error.message==='WALLET_BALANCE_CANNOT_BE_NEGATIVE')return res.status(409).json({error:'Wallet balance cannot become negative.'});firestoreError(res,error,'Admin wallet adjustment');}
+});
+app.post('/api/admin/subscriptions/manual', requireUser, userApiLimiter, requireAdmin, async (req,res) => {
+  if(!db)return res.status(503).json({error:'Firebase database is not configured.'});
+  try{
+    const uid=String(req.body?.uid||'').trim(),planName=String(req.body?.planName||'').trim().slice(0,100),days=Number(req.body?.days),videoPoints=Number(req.body?.videoPoints||0),designCredits=Number(req.body?.designCredits||0),reason=String(req.body?.reason||'').trim().slice(0,240);
+    if(!/^[A-Za-z0-9_-]{10,128}$/.test(uid))return res.status(400).json({error:'Valid Firebase user UID is required.'});
+    if(!planName||!Number.isInteger(days)||days<1||days>3650)return res.status(400).json({error:'Plan name and duration (1–3650 days) are required.'});
+    if(!Number.isSafeInteger(videoPoints)||videoPoints<0||videoPoints>100000||!Number.isSafeInteger(designCredits)||designCredits<0||designCredits>100000)return res.status(400).json({error:'Wallet allowances must be whole numbers from 0 to 100000.'});
+    if(!reason)return res.status(400).json({error:'Please enter an audit reason.'});
+    const userRef=db.collection('users').doc(uid),subRef=userRef.collection('subscriptions').doc('manual_'+randomUUID()),now=Date.now(),endsAt=new Date(now+days*86400000);
+    await db.runTransaction(async tx=>{
+      const [userSnap,videoSnap,designSnap]=await Promise.all([tx.get(userRef),tx.get(userRef.collection('wallets').doc('video')),tx.get(userRef.collection('wallets').doc('design'))]);
+      if(!userSnap.exists)throw new Error('TARGET_USER_NOT_FOUND');
+      if(videoPoints)tx.set(userRef.collection('wallets').doc('video'),{points:Math.max(0,Number(videoSnap.data()?.points)||0)+videoPoints,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+      if(designCredits)tx.set(userRef.collection('wallets').doc('design'),{credits:Math.max(0,Number(designSnap.data()?.credits)||0)+designCredits,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+      tx.create(subRef,{planName,status:'active',source:'admin_manual',startsAt:admin.firestore.FieldValue.serverTimestamp(),endsAt:admin.firestore.Timestamp.fromDate(endsAt),durationDays:days,videoPoints,designCredits,reason,createdBy:req.user.uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+      if(videoPoints)tx.create(userRef.collection('walletLedger').doc('admin_sub_video_'+subRef.id),{type:'admin_grant',wallet:'video',amount:videoPoints,reason:'Subscription '+planName,subscriptionId:subRef.id,adminUid:req.user.uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+      if(designCredits)tx.create(userRef.collection('walletLedger').doc('admin_sub_design_'+subRef.id),{type:'admin_grant',wallet:'design',amount:designCredits,reason:'Subscription '+planName,subscriptionId:subRef.id,adminUid:req.user.uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    });
+    await db.collection('adminAudit').add({action:'manual_subscription',targetUid:uid,subscriptionId:subRef.id,planName,days,videoPoints,designCredits,reason,adminUid:req.user.uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    res.status(201).json({ok:true,subscriptionId:subRef.id,planName,endsAt:endsAt.toISOString()});
+  }catch(error){if(error.message==='TARGET_USER_NOT_FOUND')return res.status(404).json({error:'Target user was not found.'});firestoreError(res,error,'Admin manual subscription');}
+});
+
 app.get('/api/admin/dashboard', requireUser, userApiLimiter, requireAdmin, async (req,res) => {
   if(!db)return res.status(503).json({error:'Firebase database is not configured.'});
   try {
