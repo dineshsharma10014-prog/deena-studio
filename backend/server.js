@@ -24,7 +24,20 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
   db = admin.firestore();
 }
 const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
-const tts = new textToSpeech.TextToSpeechClient();
+// Support either Render's JSON secret or Application Default Credentials.
+let tts;
+try {
+  const rawTtsCredentials = process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON;
+  if (rawTtsCredentials) {
+    const credentials = JSON.parse(rawTtsCredentials);
+    tts = new textToSpeech.TextToSpeechClient({ credentials });
+  } else {
+    tts = new textToSpeech.TextToSpeechClient();
+  }
+} catch (error) {
+  console.error('Google TTS credentials could not be initialized:', error.message);
+  tts = null;
+}
 
 async function requireUser(req, res, next) {
   try {
@@ -63,7 +76,7 @@ app.post('/api/poster/generate', requireUser, requireOpenAI, async (req,res) => 
     res.status(502).json({error:'AI poster generation failed. Check OpenAI image API access and billing.',detail:process.env.NODE_ENV==='development'?e.message:undefined});
   }
 });
-app.post('/api/voice/synthesize', requireUser, async (req,res) => {
+app.post('/api/voice/synthesize', requireUser, async (req,res) => {\n  if (!tts) return res.status(503).json({error:'Voice service is not configured. Check Google Cloud credentials.'});
   try {
     const {text, languageCode='hi-IN', voiceName='hi-IN-Neural2-A'} = req.body || {};
     if (typeof text!=='string' || !text.trim() || text.length>4500) return res.status(400).json({error:'Text is required (maximum 4500 characters)'});
