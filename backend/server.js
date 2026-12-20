@@ -7,6 +7,7 @@ import OpenAI from 'openai';
 import admin from 'firebase-admin';
 import textToSpeech from '@google-cloud/text-to-speech';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const app = express();
@@ -33,7 +34,7 @@ app.use('/api/', rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true,
 let db = null;
 if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
   const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-  if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+  if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(serviceAccount), ...(process.env.FIREBASE_STORAGE_BUCKET ? { storageBucket: process.env.FIREBASE_STORAGE_BUCKET } : {}) });
   db = admin.firestore();
 }
 const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
@@ -88,14 +89,46 @@ app.post('/api/poster/generate', requireUser, requireOpenAI, async (req,res) => 
     res.status(502).json({error:'AI poster generation failed. Check OpenAI image API access and billing.',detail:process.env.NODE_ENV==='development'?e.message:undefined});
   }
 });
+const supportedVoiceLanguages = new Set(['hi-IN','en-IN','pa-IN','bn-IN','ta-IN','te-IN','mr-IN','gu-IN']);
+app.get('/api/voice/voices', requireUser, async (req,res) => {
+  if (!tts) return res.status(503).json({error:'Voice service is not configured. Check Google Cloud credentials.'});
+  const languageCode=String(req.query.languageCode||'');
+  if(!supportedVoiceLanguages.has(languageCode)) return res.status(400).json({error:'Unsupported language.'});
+  try {
+    const [result]=await tts.listVoices({languageCode});
+    const voices=(result.voices||[]).filter(v=>(v.languageCodes||[]).includes(languageCode)).map(v=>({name:v.name,ssmlGender:v.ssmlGender||'NEUTRAL'}));
+    res.json({voices});
+  } catch { res.status(502).json({error:'Could not load voices for this language.'}); }
+});
 app.post('/api/voice/synthesize', requireUser, async (req,res) => {
   if (!tts) return res.status(503).json({error:'Voice service is not configured. Check Google Cloud credentials.'});
+  if (!db || !process.env.FIREBASE_STORAGE_BUCKET) return res.status(503).json({error:'Permanent audio storage is not configured. Set FIREBASE_STORAGE_BUCKET in Render and enable Firebase Storage.'});
   try {
-    const {text, languageCode='hi-IN', voiceName='hi-IN-Neural2-A'} = req.body || {};
+    const {text, languageCode='hi-IN', voiceName=''} = req.body || {};
     if (typeof text!=='string' || !text.trim() || text.length>4500) return res.status(400).json({error:'Text is required (maximum 4500 characters)'});
-    const [result] = await tts.synthesizeSpeech({input:{text},voice:{languageCode,name:voiceName},audioConfig:{audioEncoding:'MP3'}});
-    res.json({audioBase64:Buffer.from(result.audioContent || []).toString('base64'),mimeType:'audio/mpeg'});
-  } catch(e) { res.status(502).json({error:'Voice service unavailable; configure Google Cloud Text-to-Speech credentials'}); }
+    if(!supportedVoiceLanguages.has(languageCode)) return res.status(400).json({error:'Unsupported language.'});
+    const [voiceList]=await tts.listVoices({languageCode});
+    const validVoice=(voiceList.voices||[]).find(v=>v.name===voiceName&&(v.languageCodes||[]).includes(languageCode));
+    if(!validVoice) return res.status(400).json({error:'Selected voice does not match the chosen language. Please choose a listed voice.'});
+    const [result]=await tts.synthesizeSpeech({input:{text:text.trim()},voice:{languageCode,name:voiceName},audioConfig:{audioEncoding:'MP3'}});
+    const audio=Buffer.from(result.audioContent||[]);
+    if(!audio.length) return res.status(502).json({error:'Voice provider returned empty audio.'});
+    const bucket=admin.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET);
+    const id=randomUUID();
+    const file=bucket.file(`users/${req.user.uid}/audio/${id}.mp3`);
+    const downloadToken=randomUUID();
+    await file.save(audio,{metadata:{contentType:'audio/mpeg',metadata:{firebaseStorageDownloadTokens:downloadToken,ownerUid:req.user.uid}}});
+    const audioUrl=`https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(file.name)}?alt=media&token=${downloadToken}`;
+    const project=await db.collection('users').doc(req.user.uid).collection('projects').add({
+      name:'Voice Audio - '+new Date().toLocaleDateString('en-IN'),type:'audio',prompt:text.trim(),
+      audioUrl,voiceName,languageCode,status:'completed',
+      createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()
+    });
+    res.status(201).json({projectId:project.id,audioUrl,mimeType:'audio/mpeg',voiceName,languageCode});
+  } catch(e) {
+    console.error('Voice synthesis/storage failed:',e.message);
+    res.status(502).json({error:'Voice generation or permanent audio saving failed. Check Google TTS and Firebase Storage configuration.'});
+  }
 });
 // Wan 2.2 text-to-video: one request creates a 5- or 8-second clip.
 // Submit is deliberately never retried automatically to avoid duplicate billed jobs.
