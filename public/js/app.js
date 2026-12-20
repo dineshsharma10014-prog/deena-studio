@@ -188,7 +188,7 @@ $("posterGenerate").onclick=async()=>{
   requestId=newRequestId();
   await reserveDesignCredit("poster",requestId);
   const data=await api("/api/poster/generate",{script,language:$("posterLanguage").value,style:$("posterStyle").value,size:$("posterSize").value});
-  const url="data:"+(data.mimeType||"image/png")+";base64,"+data.imageBase64;
+  const url=data.imageUrl;
   $("posterImage").src=url;$("posterDownload").href=url;$("posterResult").classList.remove("hidden");
   msg("posterMessage","आपकी स्क्रिप्ट के अनुसार पोस्टर तैयार है। 1 डिजाइन क्रेडिट इस्तेमाल हुआ।");
   await loadWallet();
