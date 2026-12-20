@@ -3,6 +3,7 @@ services:
     name: deena-studio-api
     runtime: node
     plan: free
+    autoDeploy: true
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /health
@@ -17,6 +18,10 @@ services:
         sync: false
       - key: OPENAI_API_KEY
         sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: OPENAI_IMAGE_MODEL
+        value: gpt-image-1
       - key: WAVESPEED_API_KEY
         sync: false
       - key: GOOGLE_APPLICATION_CREDENTIALS_JSON
