@@ -70,6 +70,14 @@ async function loadUsage(){
 $("refreshUsage").onclick=loadUsage;
 $("refreshProjects").onclick=loadProjects;
 $("saveVideoBtn").onclick=async()=>{try{const videoUrl=$("videoDownload").getAttribute("href");if(!videoUrl||videoUrl==="#")throw Error("पहले वीडियो तैयार होने दें।");await api("/api/projects",{name:"AI Video - "+new Date().toLocaleDateString("en-IN"),type:"video",prompt:$("videoPrompt").value,videoUrl,status:"completed"});msg("videoMessage","वीडियो आपके प्रोजेक्ट में सेव हो गया।");await loadProjects()}catch(e){msg("videoMessage",friendlyError(e))}};
+$("enhanceVideoPrompt").onclick=async()=>{
+ const prompt=$("videoPrompt").value.trim();
+ if(prompt.length<8){msg("videoMessage","पहले कम से कम 8 अक्षरों में अपना वीडियो आइडिया लिखें।");return;}
+ const button=$("enhanceVideoPrompt");button.disabled=true;msg("videoMessage","AI आपके वीडियो आइडिया को बेहतर बना रहा है…");
+ try{const data=await api("/api/video/enhance-prompt",{prompt,style:"cinematic",orientation:$("videoOrientation").value});$("videoPrompt").value=data.prompt;msg("videoMessage","Prompt बेहतर हो गया है। अब आप वीडियो जनरेट कर सकते हैं।");}
+ catch(e){msg("videoMessage",friendlyError(e));}
+ finally{button.disabled=false;}
+};
 let activeVideoId="";
 $("videoBtn").onclick=async()=>{const prompt=$("videoPrompt").value.trim();if(prompt.length<8){msg("videoMessage","कम से कम 8 अक्षरों का सीन लिखें।");return}$("videoBtn").disabled=true;msg("videoMessage","वीडियो अनुरोध भेजा जा रहा है…");$("videoPlayer").classList.add("hidden");try{const job=await api("/api/video/generate",{prompt,duration:Number($("videoDuration").value),orientation:$("videoOrientation").value});activeVideoId=job.id;msg("videoMessage","टास्क बन गया। वीडियो तैयार होने तक स्थिति जाँची जाएगी…");await pollVideo(activeVideoId)}catch(e){msg("videoMessage",friendlyError(e))}finally{$("videoBtn").disabled=false}};
 async function pollVideo(id){for(let i=0;i<90;i++){await new Promise(r=>setTimeout(r,5000));const t=await token();const r=await fetch("/api/video/status/"+encodeURIComponent(id),{headers:{Authorization:"Bearer "+t}});const d=await r.json();if(!r.ok)throw Error(d.error||"Status check failed");if(d.status==="completed"&&d.outputs?.length){const videoUrl=typeof d.outputs[0]==="string"?d.outputs[0]:d.outputs[0].url;$("videoPlayer").src=videoUrl;$("videoPlayer").classList.remove("hidden");$("videoDownload").href=videoUrl;$("videoDownload").classList.remove("hidden");$("saveVideoBtn").classList.remove("hidden");msg("videoMessage","वीडियो तैयार है। डाउनलोड करें या प्रोजेक्ट में सेव करें।");return}if(["failed","cancelled","timeout","deleted"].includes(d.status))throw Error(d.error||"वीडियो जनरेशन असफल हुई।");msg("videoMessage","वीडियो प्रोसेस हो रहा है… ("+d.status+")")}msg("videoMessage","अभी भी प्रोसेस हो रहा है। बाद में फिर status जाँचें।")}
