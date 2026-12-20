@@ -73,3 +73,51 @@ input::placeholder,textarea::placeholder{color:#8991a6}
 .poster-result img{background:#fff}
 .poster-download{color:#21172b}
 footer{color:#737b91}
+
+
+/* Final unified palette: Premium White + Royal Purple + Champagne Gold */
+:root{color-scheme:light;--ds-bg:#F7F8FC;--ds-card:#FFFFFF;--ds-purple:#5141A5;--ds-lavender:#A78BFA;--ds-gold:#D6AD55;--ds-text:#27324A;--ds-muted:#68738A;--ds-border:#E5E8F0}
+body{background:var(--ds-bg);color:var(--ds-text)}
+.top{background:#fff;border-color:var(--ds-border)}
+.brand{color:var(--ds-text)}
+.top span{color:var(--ds-muted)}
+.hero h1{color:var(--ds-text)}
+.hero p:not(.eyebrow){color:var(--ds-muted)}
+.eyebrow{color:var(--ds-purple)}
+.panel{background:var(--ds-card);border-color:var(--ds-border);box-shadow:0 10px 28px #27324a0b}
+.panel h2{color:var(--ds-text)}
+.tabs button,.ghost,.secondary{background:#F1EFFA;color:var(--ds-purple);border-color:#DED8F2}
+.tabs .active,.primary{background:var(--ds-purple);color:#fff}
+label{color:#48536A}
+input,textarea,select{background:#FAFBFE;border-color:#DCE1EB;color:var(--ds-text)}
+input::placeholder,textarea::placeholder{color:#929BAD}
+.output,.project{background:#F8F9FC;border-color:var(--ds-border);color:var(--ds-text)}
+.message{color:var(--ds-muted)}
+.pill{background:#F3F0FC;color:var(--ds-purple);border-color:#DED8F2}
+.price-card{background:#fff;border-color:var(--ds-border)}
+.price-card span,.price-card b{color:var(--ds-muted)}
+.price-card strong{color:var(--ds-text)}
+.price-card.popular{border-color:var(--ds-gold);box-shadow:0 0 0 1px #D6AD5533}
+.price-card.popular span{color:#9A762D}
+.rate-table th{background:#F1EFFA;color:var(--ds-purple)}
+.rate-table th,.rate-table td{border-bottom-color:var(--ds-border)}
+.feature-panel{background:linear-gradient(145deg,#fff,#F7F5FD);border-color:#DED8F2}
+.shopkeeper-panel{background:linear-gradient(145deg,#fff,#F7F4FC 58%,#fff);border-color:#E0D5EF;box-shadow:0 12px 32px #4b2c7a0d}
+.shopkeeper-panel .eyebrow{color:var(--ds-purple)}
+.shop-tools article{background:#fff;border-color:#E5DDF0}
+.shop-tools article b{color:#34284F}
+.shop-tools article span,.shop-footnote{color:#706A80}
+.shop-plan{background:linear-gradient(160deg,#fff,#F8F6FC);border-color:#E5DDF0}
+.shop-plan-featured{border-color:var(--ds-gold);box-shadow:0 0 0 1px #D6AD5533}
+.shop-plan strong{color:#9A762D}
+.shop-plan>b{color:var(--ds-text)}
+.shop-plan ul{color:#625F70}
+.shop-select{background:linear-gradient(100deg,var(--ds-purple),#7765C8);color:#fff}
+.shop-plan-featured .shop-select{background:linear-gradient(100deg,#D6AD55,#B98C35);color:#30240B}
+.poster-maker-box{background:linear-gradient(145deg,#F5F0FC,#fff);border-color:#DCCFEB}
+.poster-maker-heading h3{color:#34284F}
+.poster-maker-heading p{color:#706A80}
+.poster-icon{background:var(--ds-purple)}
+.poster-result img{background:#fff;border-color:#E5DDF0}
+.poster-download{background:linear-gradient(100deg,#D6AD55,#B98C35);color:#30240B}
+footer{color:#788197}
