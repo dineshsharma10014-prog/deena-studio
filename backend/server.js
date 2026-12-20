@@ -19,8 +19,10 @@ const allowedOrigins = (process.env.APP_ORIGIN || '')
   .filter(Boolean);
 app.use(cors({
   origin(origin, callback) {
-    // Allow non-browser health checks and same-origin/local development requests.
-    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) return callback(null, true);
+    // Requests without an Origin header include server-to-server health checks.
+    // Browser origins must be explicitly listed in APP_ORIGIN.
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.includes(origin)) return callback(null, true);
     return callback(new Error('Origin is not allowed by Deena Studio API CORS policy'));
   },
   credentials: true
@@ -36,13 +38,13 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
 }
 const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
 // Support either Render's JSON secret or Application Default Credentials.
-let tts;
+let tts = null;
 try {
   const rawTtsCredentials = process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON;
   if (rawTtsCredentials) {
     const credentials = JSON.parse(rawTtsCredentials);
     tts = new textToSpeech.TextToSpeechClient({ credentials });
-  } else {
+  } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
     tts = new textToSpeech.TextToSpeechClient();
   }
 } catch (error) {
@@ -99,6 +101,7 @@ app.post('/api/voice/synthesize', requireUser, async (req,res) => {
 // Wan 2.2 text-to-video: one request creates a 5- or 8-second clip.
 // Submit is deliberately never retried automatically to avoid duplicate billed jobs.
 app.post('/api/video/generate', requireUser, requireWaveSpeed, async (req,res) => {
+  if (!db) return res.status(503).json({error:'Video task storage is not configured. Configure Firebase before generating videos.'});
   try {
     const {prompt, duration=5, orientation='portrait'}=req.body||{};
     if(typeof prompt!=='string'||prompt.trim().length<8||prompt.length>5000) return res.status(400).json({error:'Video prompt must be 8–5000 characters.'});
@@ -113,15 +116,17 @@ app.post('/api/video/generate', requireUser, requireWaveSpeed, async (req,res) =
   } catch(e) { res.status(502).json({error:'Video request could not be submitted.'}); }
 });
 app.get('/api/video/status/:id', requireUser, requireWaveSpeed, async (req,res) => {
+  if (!db) return res.status(503).json({error:'Video task ownership storage is not configured.'});
   try {
     const id=String(req.params.id||'');
     if(!/^[A-Za-z0-9_-]{4,160}$/.test(id)) return res.status(400).json({error:'Invalid task ID.'});
-    if(db){const owned=await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(id).get();if(!owned.exists)return res.status(404).json({error:'Video task not found for this account.'});}
+    const owned=await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(id).get();
+    if(!owned.exists)return res.status(404).json({error:'Video task not found for this account.'});
     const response=await fetch(`https://api.wavespeed.ai/api/v3/predictions/${encodeURIComponent(id)}/result`,{headers:{Authorization:`Bearer ${process.env.WAVESPEED_API_KEY}`}});
     const payload=await response.json();
     if(!response.ok)return res.status(502).json({error:'Could not retrieve video status.'});
     const data=payload.data||payload;
-    if(db && data.status){await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(id).set({status:data.status,outputs:data.outputs||[],error:data.error||null,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});}
+    if(data.status){await db.collection('users').doc(req.user.uid).collection('videoJobs').doc(id).set({status:data.status,outputs:data.outputs||[],error:data.error||null,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});}
     res.json({id:data.id,status:data.status,outputs:data.outputs||[],error:data.error||null});
   } catch(e){res.status(502).json({error:'Video status check failed.'});}
 });
