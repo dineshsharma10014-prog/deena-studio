@@ -26,3 +26,10 @@
 .poster-icon{display:grid;place-items:center;flex:0 0 38px;height:38px;border-radius:12px;background:#6746a5;color:#fff;font-size:21px}
 .poster-result{margin-top:16px;display:flex;flex-direction:column;align-items:center;gap:12px}.poster-result img{display:block;max-width:100%;max-height:680px;object-fit:contain;border:1px solid #655087;border-radius:12px;background:#0d1427}
 .poster-download{display:inline-block;padding:11px 18px;border-radius:10px;background:linear-gradient(100deg,#d8b45e,#9d7425);color:#21172b;text-decoration:none;font-weight:800}
+
+/* Launch readiness: mobile layout and clear actions */
+html{scroll-behavior:smooth;overflow-x:hidden}body{overflow-x:hidden}
+button:disabled{opacity:.58;cursor:not-allowed}.actions{flex-wrap:wrap}
+.panel,.shopkeeper-panel,.feature-panel{min-width:0;overflow-wrap:anywhere}
+video,pre,textarea{max-width:100%}footer a{color:#c9c0ff;text-decoration:underline;margin:0 4px}
+@media(max-width:620px){main{padding-left:12px;padding-right:12px}.panel{margin:12px 0;padding:15px}.sectionHead{gap:8px;flex-wrap:wrap}.actions>*{max-width:100%}.rate-table{min-width:480px}.shop-tools{grid-template-columns:repeat(2,minmax(0,1fr))}}
