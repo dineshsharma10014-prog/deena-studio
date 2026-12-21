@@ -169,3 +169,27 @@ footer{color:#778197}
 .template-sale h2{color:#8C2F22}
 .template-menu{border:8px double #5141A5;background:#fff}
 @media print{body{background:#fff}.template-preview{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+
+
+/* Royal Purple Premium — selected Deena Studio theme */
+:root{color-scheme:dark;--ds-bg:#0d0818;--ds-surface:#171026;--ds-surface-2:#211637;--ds-border:#44315f;--ds-purple:#9b72f2;--ds-purple-strong:#7042c8;--ds-gold:#d9b45e;--ds-text:#f5efff;--ds-muted:#c0b4d4}
+html,body{background:var(--ds-bg);color:var(--ds-text)}
+body{background:radial-gradient(ellipse at 50% -20%,#38205c 0%,#160e26 45%,#0d0818 78%);color:var(--ds-text)}
+.top{background:rgba(18,11,31,.96);border-bottom:1px solid var(--ds-border);box-shadow:0 5px 24px #0005;backdrop-filter:blur(12px)}
+.brand{color:#fff}.top span{color:var(--ds-muted)}
+.hero{border:1px solid #62458b;border-radius:22px;background:radial-gradient(circle at 90% 8%,#5a348b77 0,transparent 38%),linear-gradient(125deg,#211333,#160e26 72%);box-shadow:0 16px 42px #0005}
+.hero h1,.panel h2,.shop-subtitle{color:#fff}.hero p:not(.eyebrow){color:#d0c4e2}.hero .eyebrow,.eyebrow{color:#c4a6ff}
+.panel,.template-editor{background:linear-gradient(145deg,#1b122b,#150e23);border-color:var(--ds-border);box-shadow:0 12px 34px #0004;color:var(--ds-text)}
+label{color:#e0d5f0}input,textarea,select{background:#100a1c;border-color:#51406b;color:#fff}input::placeholder,textarea::placeholder{color:#9788ad}
+input:focus,textarea:focus,select:focus{outline:2px solid #9b72f2;outline-offset:1px}
+.tabs button,.ghost,.secondary{background:#281a3d;color:#eee5ff;border-color:#594276}.tabs .active{background:linear-gradient(110deg,#7042c8,#9b72f2);color:#fff}
+.primary{background:linear-gradient(110deg,#7042c8,#9b72f2);color:#fff;box-shadow:0 6px 18px #7042c855}.primary:hover{filter:brightness(1.12)}
+.output,.project,.price-card{background:#100a1c;border-color:#44315f;color:#f5efff}.message,.feature-intro{color:#c0b4d4}.pill{background:#2a1b40;color:#d8c5ff;border-color:#6c4a9b}
+.price-card strong{color:#fff}.price-card span,.price-card b{color:#c0b4d4}.price-card.popular,.shop-plan-featured{border-color:var(--ds-gold);background:linear-gradient(145deg,#2a1e2e,#171026)}
+.rate-table th{background:#2b1b43;color:#e5d6ff}.rate-table th,.rate-table td{border-bottom-color:#44315f}
+.feature-panel{background:linear-gradient(145deg,#211637,#171026);border-color:#594276}.shopkeeper-panel{background:linear-gradient(145deg,#25153c,#171026 62%,#120b1d);border-color:#7652a7}.shopkeeper-panel .eyebrow{color:#d7b8ff}
+.shop-tools article,.shop-plan{background:linear-gradient(150deg,#211637,#130d20);border-color:#594276}.shop-tools article b,.shop-plan>b{color:#f5efff}.shop-tools article span,.shop-plan ul,.shop-footnote{color:#c0b4d4}.shop-plan strong{color:#e6c77d}.shop-select{background:linear-gradient(110deg,#7042c8,#9b72f2)}.shop-plan-featured .shop-select{background:linear-gradient(110deg,#d9b45e,#a77c2b);color:#21162a}
+.poster-maker-box{background:linear-gradient(145deg,#2b1a43,#171026);border-color:#7652a7}.poster-maker-heading h3{color:#fff}.poster-maker-heading p{color:#c0b4d4}.poster-icon{background:#7042c8}.poster-result img{background:#100a1c;border-color:#594276}.poster-download{background:linear-gradient(110deg,#d9b45e,#a77c2b);color:#21162a}
+.template-preview{background:linear-gradient(145deg,#211637,#130d20);color:#f5efff;border-color:#9b72f2}.template-preview h2{color:#d5b8ff}.template-preview strong{color:#e6c77d}.template-sale{background:#251b28;border-color:#d9b45e}.template-menu{background:#171026;border-color:#9b72f2}
+footer{color:#a99bbb}a{color:#d4baff}
+@media(max-width:620px){.hero{background:linear-gradient(145deg,#211333,#160e26)}}
