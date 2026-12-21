@@ -1,31 +1,47 @@
-# Deena Studio V40 — Deployment Status
+# Deena Studio — Current Build & Launch Readiness
 
-## Current state
-- V40 source archive has been inspected locally.
-- Backend JavaScript syntax check: passed (`node --check backend/server.js`).
-- No hard-coded provider secret patterns were found in the archive.
-- The source package contains frontend pages, Node backend, Firebase rules/config examples, Netlify configuration, Render/Firebase/Razorpay/WaveSpeed setup guides, and Play Store artwork.
+## Repository snapshot
+- Repository: `dineshsharma10014-prog/deena-studio`
+- Default branch: `main`
+- Frontend files are present under `public/`.
+- Express backend is present at `backend/server.js` and serves the frontend static files as well as API routes.
+- Netlify proxy function and Render Blueprint configuration are present.
+- Firebase client configuration, Firestore rules, and Storage rules are present.
+- Royal Purple Premium is the selected visual theme.
 
-## Not live yet — required external account setup
-This repository does not yet contain the complete V40 source tree. The source archive must be uploaded before deploying the frontend/backend.
+## Implemented in source (not the same as production-verified)
+- Email/password and Google authentication flows, password reset, profile setup.
+- Script generation and prompt enhancement endpoints using OpenAI.
+- AI poster generation endpoint; permanent storage requires Firebase Storage.
+- Google Cloud Text-to-Speech voice listing and synthesis endpoints.
+- Wan 2.2 text-to-video job workflow, scene planning, FFmpeg concatenation and Firebase Storage upload.
+- Firestore-backed projects, video/design wallets, usage records, admin wallet/subscription controls and Razorpay order/verification code.
+- Shopkeeper poster and template editor UI.
 
-The app is not production-live until the owner configures their own:
-1. Firebase project and web app configuration; Authentication, Firestore, Storage, rules, and admin custom claims.
-2. Render backend service and private environment variables (`WAVESPEED_API_KEY`, Firebase Admin credentials, Razorpay secrets, webhook secret, plan IDs, and exact `APP_ORIGIN`).
-3. Netlify frontend deployment and the backend URL in `api-config.js`.
-4. Razorpay recurring monthly plans and signed webhook events, tested in Test Mode first.
-5. WaveSpeed provider balance/credit arrangement. Customer subscription settlement does not automatically fund WaveSpeed.
+## External setup still required
+1. OpenAI API key and enabled API billing/model access.
+2. WaveSpeed API key and sufficient provider credits.
+3. Firebase project services: Authentication (Email/Password and Google), Firestore, Storage, published rules, correct web config and authorized domains.
+4. Firebase Admin service-account JSON and exact Storage bucket in Render secrets.
+5. Google Cloud Text-to-Speech credentials and API enabled.
+6. Render backend deployment and its environment variables, including the exact Netlify origin in `APP_ORIGIN`.
+7. Netlify frontend deployment with `RENDER_API_URL` set to the deployed Render service URL.
+8. Razorpay merchant credentials, configured plans and webhook secret. Payments must be verified in Test Mode before enabling live payments.
+9. Owner Firebase Authentication UID added to `ADMIN_UIDS` if admin controls are required.
 
-## V40 subscription plans
-- Reel Pack: ₹199/month
-- Creator Pack: ₹499/month
-- Video Pack: ₹1,499/month
-- Pro Pack: ₹2,999/month
+## Validation status
+- A prior `node --check backend/server.js` syntax check passed. This does not validate browser code, API credentials, database rules, external providers, payments, or full user journeys.
+- No successful production deployment or complete end-to-end test is confirmed by this status file.
+- Long-form video generation (multi-clip 5–10 minute workflows) must be tested with actual provider credits, Render resources and Firebase Storage before being advertised as reliable.
 
-The source's own V40 status notes that long-form 5/10-minute multi-clip rendering is not yet certified end-to-end. Do not advertise these flows as production-verified until tested.
+## Security rules
+- Never commit `.env`, OpenAI/WaveSpeed/Razorpay secrets, Firebase service-account JSON, admin tokens or customer data.
+- Keep all private credentials in local `.env` for development or encrypted hosting environment variables.
+- Test user data isolation and wallet/payment flows before accepting real customers.
 
-## Security
-Never commit API keys, Razorpay secrets, Firebase service-account JSON, OTPs, or admin tokens. Put private credentials only in the hosting provider's secret environment settings.
-
-## Validation performed
-`node --check backend/server.js` completed successfully. This is a syntax check only, not an end-to-end deployment or payment/video integration test.
+## Local run
+```bash
+npm install
+npm start
+```
+Then open `http://localhost:3000`. The server serves the frontend and API from the same local origin. Without provider credentials, account and AI features will show configuration errors rather than generating real content.
